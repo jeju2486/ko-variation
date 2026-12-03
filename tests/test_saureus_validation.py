@@ -2,6 +2,7 @@ from hashlib import sha256
 import csv
 import gzip
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
@@ -299,3 +300,57 @@ def test_graph_replay_rejects_distance_or_connected_count_mismatch(tmp_path, mon
         pool.query_distances([], args, tmp_path / "mismatch", unitigs, {"k": 61}, saved)
     saved[(0, 1)]["distance"] = 1400
     assert pool.query_distances([], args, tmp_path / "match", unitigs, {"k": 61}, saved) == {(0, 1): (1400, 5)}
+
+def test_prepare_recovers_from_corrupt_control_decision_pages(tmp_path, monkeypatch):
+    annotation = fixture(tmp_path)
+    results = tmp_path / "kovar_output/saureus/discovery/results"
+    work = results / ".kovar_work"
+    np.save(work / "K_values.npy", np.ones(12))
+    np.save(work / "K_vectors.npy", np.eye(12))
+    prepared = work / "prepared.json"
+    payload = json.loads(prepared.read_text())
+    payload["products"] = {name: pool.digest(work / name)
+                           for name in ("patterns.bin", "K.npy", "K_values.npy", "K_vectors.npy")}
+    pool.save_json(prepared, payload)
+    db_path = work / "work.sqlite"
+    with sqlite3.connect(db_path) as db:
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        page, = db.execute("SELECT rootpage FROM sqlite_master WHERE name='decisions'").fetchone()
+    db.close()
+    with db_path.open("r+b") as stream:
+        stream.seek((page - 1) * page_size)
+        stream.write(b"\x00")  # Damage only the fixture's decisions B-tree.
+    before = pool.digest(db_path)
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+        assert db.execute("SELECT count(*) FROM unitigs").fetchone()[0] == 4
+        with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+            db.execute("SELECT final FROM decisions WHERE u=0 AND v=2").fetchall()
+    db.close()
+
+    def recorded_distances(proposals, args, stage, unitigs, graph, replay):
+        return {key: (1200, 5) for key in set(proposals) | set(replay)}
+
+    monkeypatch.setattr(pool, "query_distances", recorded_distances)
+    run = tmp_path / "validation"
+    assert cli.main(stage_args("prepare", tmp_path, run, "--annotation", str(annotation),
+                               "--controls", "1", "--lineage-caliper", "5")) == 0
+    summary = json.loads((run / "prepare/prepare_summary.json").read_text())
+    assert summary["control_scoring"]["mode"] == "exact_scores_after_sqlite_corruption"
+    assert "decisions" in summary["control_scoring"]["diagnostic"]
+    controls = [row for row in rows(run / "prepare/matched_sets.tsv") if row["arm"] == "control"]
+    assert len(controls) == 1 and controls[0]["score_source"] == "exact_score"
+    assert float(controls[0]["p_value"]) > summary["p_threshold"]
+    assert pool.digest(db_path) == before
+
+
+def test_identical_mapper_query_preserves_annotation_cache_signature(tmp_path):
+    query = tmp_path / "pairs_to_map.tsv"
+    fields = ("u", "v")
+    pool.write_table(query, fields, [dict(u=1, v=2)])
+    os.utime(query, (1000000000, 1000000000))
+    before = query.stat().st_mtime_ns
+    pool.write_table(query, fields, [dict(u=1, v=2)], preserve_identical=True)
+    assert query.stat().st_mtime_ns == before
+    pool.write_table(query, fields, [dict(u=1, v=3)], preserve_identical=True)
+    assert rows(query) == [dict(u="1", v="3")]
+    assert query.stat().st_mtime_ns != before

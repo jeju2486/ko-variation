@@ -33,13 +33,17 @@ def table(path, required=(), delimiter="\t"):
         yield from reader
 
 
-def write_table(path, fields, rows):
+def write_table(path, fields, rows, *, preserve_identical=False):
     temporary = path.with_name(path.name + ".partial")
     with temporary.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    temporary.replace(path)
+    if (preserve_identical and path.is_file() and path.stat().st_size == temporary.stat().st_size
+            and digest(path) == digest(temporary)):
+        temporary.unlink()
+    else:
+        temporary.replace(path)
 
 
 def save_json(path, value):
@@ -191,6 +195,21 @@ class Patterns:
         return identity.get("settings", {}).get("null_backend", "dense")
 
 
+class ControlCacheCorruption(ValueError):
+    """An optional SQLite cache could not be read because its image is corrupt."""
+
+
+def control_cache_query(database, table, sql, params=()):
+    try:
+        return database.execute(sql, params).fetchall()
+    except sqlite3.DatabaseError as error:
+        code = getattr(error, "sqlite_errorcode", 0) & 0xff
+        corrupt = (getattr(sqlite3, "SQLITE_CORRUPT", 11), getattr(sqlite3, "SQLITE_NOTADB", 26))
+        if code in corrupt or str(error) in {"database disk image is malformed", "file is not a database"}:
+            raise ControlCacheCorruption(f"{table}: {error}") from error
+        raise
+
+
 class ControlScores:
     """Read certified decisions and use KOVAR's own score test for new pairs."""
 
@@ -199,10 +218,21 @@ class ControlScores:
         self.database = database
         self.alpha = alpha
         self.backend = patterns.null_backend(results)
-        tables = {name for (name,) in database.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.has_compact = "compact_rejections" in tables
-        self.has_external_nulls = "external_nulls" in tables
-        self.aliases = discovery_nulls.open_aliases(patterns.work)
+        if database is None:
+            required = {"patterns.bin", "K.npy", "K_values.npy", "K_vectors.npy"}
+            if self.backend == "tree":
+                required.add("tree.npz")
+            if missing := required - patterns.info.get("products", {}).keys():
+                raise ValueError("Cannot recover validation scoring without discovery array checksums for "
+                                 + ", ".join(sorted(missing)))
+            self.has_compact = self.has_external_nulls = False
+            self.aliases = None
+        else:
+            tables = {name for (name,) in control_cache_query(
+                database, "sqlite_master", "SELECT name FROM sqlite_master WHERE type='table'")}
+            self.has_compact = "compact_rejections" in tables
+            self.has_external_nulls = "external_nulls" in tables
+            self.aliases = discovery_nulls.open_aliases(patterns.work)
 
     @lru_cache(maxsize=1)
     def solver(self):
@@ -234,10 +264,10 @@ class ControlScores:
         folder = work / "null_models" / f"{response//1000:06d}"
         manifest = folder / f"null_{response:09d}.json"
         if not manifest.is_file() and self.has_external_nulls:
-            external = self.database.execute(
-                "SELECT path FROM external_nulls WHERE pid=?", (response,)).fetchone()
-            if external and Path(external[0]).is_file():
-                manifest = Path(external[0])
+            external = control_cache_query(self.database, "external_nulls",
+                                           "SELECT path FROM external_nulls WHERE pid=?", (response,))
+            if external and Path(external[0][0]).is_file():
+                manifest = Path(external[0][0])
         solver = self.solver()
         y = self.bits(response)
         if manifest.is_file():
@@ -270,18 +300,22 @@ class ControlScores:
     @lru_cache(maxsize=65536)
     def certify(self, a, b):
         u, v = pair_key(int(self.patterns.pids[a]), int(self.patterns.pids[b]))
-        saved = self.database.execute("SELECT final FROM decisions WHERE u=? AND v=?", (u, v)).fetchone()
-        if saved is None and self.has_compact:
-            saved = self.database.execute("SELECT final FROM compact_rejections WHERE u=? AND v=?", (u, v)).fetchone()
-        if saved and saved[0] in (-2, -1, 1):
-            return saved[0] == -1, "saved_decision", ""
+        if self.database is not None:
+            saved = control_cache_query(self.database, "decisions", "SELECT final FROM decisions WHERE u=? AND v=?",
+                                        (u, v))
+            if not saved and self.has_compact:
+                saved = control_cache_query(self.database, "compact_rejections",
+                                            "SELECT final FROM compact_rejections WHERE u=? AND v=?", (u, v))
+            if saved and saved[0][0] in (-2, -1, 1):
+                return saved[0][0] == -1, "saved_decision", ""
         cache = self.null(v)
         if cache is None:
             return False, "failed_null", ""
         predictor = self.bits(u)
         score = score_predictor(predictor.astype(float), cache, compute_spa_adjustment=False)
         p = score.p_score
-        return score.status == "OK" and math.isfinite(p) and p > self.alpha, score.status, p
+        source = "exact_score" if self.database is None and score.status == "OK" else score.status
+        return score.status == "OK" and math.isfinite(p) and p > self.alpha, source, p
 
 
 def proposals(case_keys, patterns, discovered, minimum, rng, draws, frequency):
@@ -326,7 +360,7 @@ def run_mapper(args, stage, pairs, fasta, unitigs, panaroo):
         recover_inputs(gff, panaroo, bakta)
     mapping = stage / "annotation"
     source = stage / "pairs_to_map.tsv"
-    write_table(source, ("u", "v"), (dict(u=u, v=v) for u, v in sorted(pairs)))
+    write_table(source, ("u", "v"), (dict(u=u, v=v) for u, v in sorted(pairs)), preserve_identical=True)
     status = annotate(["--selected", str(source), "--fasta", str(fasta), "--unitigs", str(unitigs),
                        "--panaroo", str(panaroo), "--bakta", str(bakta), "--out", str(mapping),
                        "--nearby-bp", str(args.nearby_bp), "--pyseer-python", args.pyseer_python,
@@ -687,6 +721,47 @@ def replay_witnesses(map_rows, count):
     return {key: map_rows[key] for key in selected}
 
 
+def match_prepared_controls(all_cases, case_keys, batches, candidates, distances, cutoff, patterns, args, scorer):
+    used, matched, match_stats, exclusions = set(), [], [], Counter()
+    for g, case in all_cases.items():
+        eligible = []
+        for diff, key, control in candidates[g]:
+            distance, connected = distances[key]
+            if (not math.isfinite(distance) or distance <= cutoff or connected <= 0
+                    or abs(math.log(distance/case["min_distance"])) > math.log(args.distance_ratio)
+                    or abs(connected-case["connected"]) > args.connected_caliper*patterns.n):
+                continue
+            score = diff + abs(math.log(distance/case["min_distance"])) / math.log(args.distance_ratio)
+            score += abs(connected-case["connected"]) / (args.connected_caliper*patterns.n)
+            eligible.append((score, key, control, distance, connected))
+        selected = []
+        for _, key, control, distance, connected in sorted(eligible, key=lambda row: row[:2]):
+            gid = control["pair_id"]
+            if gid in used or gid in {item["pair_id"] for item in selected}:
+                continue
+            with threadpool_limits(limits=1):
+                certified, source, p = scorer.certify(*key)
+            if certified:
+                selected.append(control | dict(min_distance=distance, connected=connected,
+                                               p_value=p, score_source=source))
+            else:
+                exclusions[f"control_rejected_{source}"] += 1
+            if len(selected) >= args.controls:
+                break
+        match_stats.append(dict(pair_id=case["pair_id"], proposed=len(batches[case_keys[g]]),
+                                comparable=len(candidates[g]), distal_comparable=len(eligible),
+                                controls_found=len(selected), retained=bool(len(selected) == args.controls)))
+        if len(selected) != args.controls:
+            exclusions["case_without_full_match"] += 1
+            continue
+        stratum = case["pair_id"]
+        matched.append(dict(set_id=stratum, arm="case", **case))
+        for control in selected:
+            used.add(control["pair_id"])
+            matched.append(dict(set_id=stratum, arm="control", **control))
+    return matched, match_stats, exclusions
+
+
 def prepare(args, stage):
     work, fasta, unitigs, panaroo, gene_data = prepare_inputs(args)
     results = args.results
@@ -805,44 +880,19 @@ def prepare(args, stage):
         print(f"[validation] distance verification: {mode}; replaying {len(replay)} exported case pairs", flush=True)
         distances = query_distances((key for rows in candidates.values() for _, key, _ in rows),
                                     args, stage, unitigs, graph, replay)
-        scorer = ControlScores(patterns, database, results, alpha)
-        used, matched, match_stats = set(), [], []
-        for g, case in all_cases.items():
-            eligible = []
-            for diff, key, control in candidates[g]:
-                distance, connected = distances[key]
-                if (not math.isfinite(distance) or distance <= cutoff or connected <= 0
-                        or abs(math.log(distance/case["min_distance"])) > math.log(args.distance_ratio)
-                        or abs(connected-case["connected"]) > args.connected_caliper*patterns.n):
-                    continue
-                score = diff + abs(math.log(distance/case["min_distance"])) / math.log(args.distance_ratio)
-                score += abs(connected-case["connected"]) / (args.connected_caliper*patterns.n)
-                eligible.append((score, key, control, distance, connected))
-            selected = []
-            for _, key, control, distance, connected in sorted(eligible, key=lambda row: row[:2]):
-                gid = control["pair_id"]
-                if gid in used or gid in {item["pair_id"] for item in selected}:
-                    continue
-                with threadpool_limits(limits=1):
-                    certified, source, p = scorer.certify(*key)
-                if certified:
-                    selected.append(control | dict(min_distance=distance, connected=connected,
-                                                   p_value=p, score_source=source))
-                else:
-                    exclusions[f"control_rejected_{source}"] += 1
-                if len(selected) >= args.controls:
-                    break
-            match_stats.append(dict(pair_id=case["pair_id"], proposed=len(batches[case_keys[g]]),
-                                    comparable=len(candidates[g]), distal_comparable=len(eligible),
-                                    controls_found=len(selected), retained=bool(len(selected) == args.controls)))
-            if len(selected) != args.controls:
-                exclusions["case_without_full_match"] += 1
-                continue
-            stratum = case["pair_id"]
-            matched.append(dict(set_id=stratum, arm="case", **case))
-            for control in selected:
-                used.add(control["pair_id"])
-                matched.append(dict(set_id=stratum, arm="control", **control))
+        print(f"[validation] verified graph distances for {len(distances):,} queries; matching controls", flush=True)
+        matching = (all_cases, case_keys, batches, candidates, distances, cutoff, patterns, args)
+        scoring = dict(mode="saved_decisions_with_exact_scoring")
+        try:
+            scorer = ControlScores(patterns, database, results, alpha)
+            matched, match_stats, control_exclusions = match_prepared_controls(*matching, scorer)
+        except ControlCacheCorruption as error:
+            print(f"[validation] discovery control cache is corrupt ({error}); "
+                  "restarting control matching with exact scores from the verified discovery arrays", flush=True)
+            scorer = ControlScores(patterns, None, results, alpha)
+            matched, match_stats, control_exclusions = match_prepared_controls(*matching, scorer)
+            scoring = dict(mode="exact_scores_after_sqlite_corruption", diagnostic=str(error))
+        exclusions.update(control_exclusions)
 
     write_table(stage / "cases.tsv", PAIR_FIELDS, all_cases.values())
     write_table(stage / "matched_sets.tsv", ("set_id", "arm", *PAIR_FIELDS), matched)
@@ -900,7 +950,7 @@ def prepare(args, stage):
         map_gene_pairs=len(all_gene_cases),
         selected_case_gene_pairs=len(genes),
         typed_case_gene_pairs=len(all_cases), controls_per_case=args.controls,
-        matched_sets=len(matched)//(args.controls+1), exclusions=exclusions,
+        control_scoring=scoring, matched_sets=len(matched)//(args.controls+1), exclusions=exclusions,
         matching=dict(frequency_caliper=args.frequency_caliper, gene_frequency_caliper=args.gene_frequency_caliper,
                       connected_caliper=args.connected_caliper, distance_ratio=args.distance_ratio,
                       lineage_caliper=args.lineage_caliper, publication_ratio=args.publication_ratio,

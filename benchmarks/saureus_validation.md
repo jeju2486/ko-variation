@@ -45,7 +45,10 @@ Preparation draws potential controls sharing either case endpoint from frequency
 unitigs in the eligible discovery pool. It checks the run's joint-cell rule, reconciles both ends
 with the same annotation workflow, and uses the original graph-distance rule. Previously queried
 controls use their certified decision. For a new pair, preparation uses KOVAR's score test
-and records the result. It compares eligible controls by annotation class, frequency, lineage
+and records the result. If the optional decision cache is corrupt, matching restarts with
+exact scores from the checksummed discovery arrays. This recovery is reported in
+**prepare_summary.json**. An identical retry can reuse completed locus annotation.
+Matching compares controls by annotation class, frequency, lineage
 dispersion, graph distance and connected-isolate count. It also matches gene prevalence and
 the number of typed opportunities observed in the sampled panel. Independent gene-level
 publication counts are optional via **--gene-context**. Report their availability in the paper.
