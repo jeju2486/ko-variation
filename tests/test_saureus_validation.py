@@ -146,6 +146,14 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     assert set([control["gene_a"], control["gene_b"]]) != {"alpha", "beta"}
     assert "arm" not in rows(run / "prepare/pair_review.tsv")[0]
 
+    before_audit = pool.digest(run / "prepare/complete.json")
+    invoke("audit-typing")
+    audit = json.loads((run / "prepare/typing_qc.json").read_text())
+    assert audit["typed_among_tried_witnesses"] == audit["typed_among_all_saved_witnesses"] == 1
+    assert audit["excluded_case_reasons"] == {}
+    assert {row["reason"] for row in rows(run / "prepare/typing_qc.tsv")} == {"gene_carriage"}
+    assert pool.digest(run / "prepare/complete.json") == before_audit
+
     templates = run / "input_templates"
     invoke("score-evidence", "--regulatory-evidence", templates / "regulatory_evidence.tsv",
            "--regulatory-release", "frozen-collectf", "frozen-aureowiki")
@@ -354,3 +362,20 @@ def test_identical_mapper_query_preserves_annotation_cache_signature(tmp_path):
     pool.write_table(query, fields, [dict(u=1, v=3)], preserve_identical=True)
     assert rows(query) == [dict(u="1", v="3")]
     assert query.stat().st_mtime_ns != before
+
+
+def test_typing_audit_distinguishes_missing_data_from_observed_disagreement():
+    pattern = SimpleNamespace(samples=["a", "b", "c", "d", "e", "f"],
+                              present=lambda locus: [True, False, True, False, True, True])
+    members = {"g": {name: {name} for name in "abcd"} | {"f": {"copy1", "copy2"}}}
+    proteins = {("a", "a"): ("ATGGCATAA", "MA", "a"), ("b", "b"): ("ATGGCATAA", "MA", "b"),
+                ("c", "c"): ("ATGAAATAA", "MK", "c")}
+    coding = dict(annotation_class="coding", gene_start=1, gene_end=9, hit_start=4, hit_end=6)
+    entry = dict(gene="g", unitig_class="unresolved", hits=[coding])
+    counts = pool.typing_detail(0, entry, pattern, {0: "GCA"}, members, proteins, {})
+    assert (counts["present_without_cluster"], counts["present_without_exact_cds"],
+            counts["exact_cds_without_unitig"], counts["missing_cds"], counts["multicopy"]) == (1, 1, 1, 1, 1)
+    assert counts["unitig_present_missing_or_multicopy"] == 1
+    assert "unitig_present_outside_cluster" in counts["reason"]
+    assert "matching_cds_without_unitig" in counts["reason"]
+    assert "missing_cds_records" in counts["reason"]

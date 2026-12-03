@@ -11,7 +11,7 @@ import subprocess
 
 from threadpoolctl import threadpool_limits
 from ko_variation.discovery_store import digest
-from .saureus_validation_pool import prepare, prepare_inputs, save_json, write_table
+from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save_json, write_table
 from .saureus_validation_evidence import MUTATION_FIELDS, REG_FIELDS, score_evidence, validate_intact
 from .saureus_validation_af3 import export_af3, rank_candidates
 
@@ -39,6 +39,7 @@ def parser():
             command.add_argument("--"+field, type=Path, help=help_text)
 
     stage("templates", "Create empty schemas for reviewed inputs")
+    stage("audit-typing", "Explain which unitig witnesses failed typing in a completed preparation")
     c = stage("preflight", "Resolve the Zoo-Ardbeg input directories")
     inputs(c)
     c = stage("prepare", "Construct the blinded validation panel")
@@ -269,6 +270,9 @@ def main(argv=None):
             preflight(args)
         elif args.command == "templates":
             templates(args)
+        elif args.command == "audit-typing":
+            check_stage(args.run_dir, "prepare")
+            audit_typing(args.run_dir, args.run_dir / "prepare/complete.json")
         else:
             run_stage(args)
     except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.CalledProcessError) as error:

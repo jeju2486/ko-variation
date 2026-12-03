@@ -62,6 +62,13 @@ Omit **--case-limit** in a new run directory for the full map. If few cases matc
 The primary population is the set of typed and comparable matched pairs.
 Use **prepare/pair_review.tsv** for blinded work.
 
+If few cases have a typed witness, run **kv audit-typing** in the completed pilot directory.
+It uses the saved mappings and reports whether alternative witnesses would have passed.
+**prepare/typing_qc.json** counts failure reasons among excluded cases, and
+**prepare/typing_qc.tsv** reports per-witness checks for missing CDS records, ambiguous
+copies and disagreements between unitig and CDS occurrence. A case may have multiple
+reasons. The audit uses the frozen inputs and takes no part in matching or evidence scoring.
+
 Coding overlap alone is an unresolved call. For gene carriage, the unitig must follow Panaroo
 gene presence. For a coding allele, the exact unitig sequence must distinguish carrier states
 within an unambiguous CDS. The absence of an independent target assignment leaves a nearby

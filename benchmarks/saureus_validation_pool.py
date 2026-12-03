@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -21,6 +22,10 @@ from ko_variation import discovery_nulls
 from ko_variation.discovery_store import digest, get_meta, localize_graph_paths, open_patterns
 from ko_variation.glmm import KinshipEigensystem, fit_null_glmm, score_predictor
 from threadpoolctl import threadpool_limits
+
+
+TYPED_UNITIG_CLASSES = {"gene_carriage", "coding_allele", "intergenic"}
+DNA_COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
 def table(path, required=(), delimiter="\t"):
@@ -451,8 +456,27 @@ def complete_protein(cds, protein):
         return False
 
 
+def fully_coding(hits):
+    return all(hit["annotation_class"] == "coding" and hit["gene_start"] <= hit["hit_start"]
+               and hit["hit_end"] <= hit["gene_end"] for hit in hits)
+
+
+def observed_cds_states(dna, carriers, proteins):
+    rc = dna.translate(DNA_COMPLEMENT)[::-1]
+    exact, missing, multicopy = {}, set(), set()
+    for sample, features in carriers.items():
+        if len(features) != 1:
+            multicopy.add(sample)
+            continue
+        data = proteins.get((sample, next(iter(features))))
+        if data is None:
+            missing.add(sample)
+        elif dna in data[0] or rc in data[0]:
+            exact[sample] = data
+    return exact, missing, multicopy
+
+
 def classify(annotation, sequences, patterns, members, proteins, targets):
-    complement = str.maketrans("ACGT", "TGCA")
     classifications, isoforms = {}, defaultdict(dict)
     for locus, row in annotation.items():
         gene = row["gene"]
@@ -465,26 +489,19 @@ def classify(annotation, sequences, patterns, members, proteins, targets):
             kind = "intergenic_proximity"
             if (target := targets.get(str(locus))) and target["gene"] == gene and match_sites(hits, target):
                 kind, matched_target = "intergenic", target
-        elif all(hit["annotation_class"] == "coding" and hit["gene_start"] <= hit["hit_start"]
-                 and hit["hit_end"] <= hit["gene_end"] for hit in hits) and gene in members:
-            dna = sequences[locus]
-            rc = dna.translate(complement)[::-1]
+        elif fully_coding(hits) and gene in members:
             carriers = members[gene]
-            unitig_carriers = {str(sample) for sample, present in zip(patterns.samples, patterns.present(locus)) if present}
+            unitig_carriers = {sample for sample, present in zip(patterns.samples, patterns.present(locus)) if present}
             if unitig_carriers <= carriers.keys():
-                exact, missing = set(), set()
-                for sample, features in carriers.items():
-                    if len(features) != 1 or (data := proteins.get((sample, next(iter(features))))) is None:
-                        missing.add(sample)
-                        continue
-                    coding, protein, feature = data
-                    if dna in coding or rc in coding:
-                        exact.add(sample)
-                        if sample in unitig_carriers and complete_protein(coding, protein):
-                            isoforms[locus][sample] = data
-                if not missing and exact == unitig_carriers:
+                exact, missing, multicopy = observed_cds_states(sequences[locus], carriers, proteins)
+                unknown = missing | multicopy
+                for sample, data in exact.items():
+                    coding, protein, _ = data
+                    if sample in unitig_carriers and complete_protein(coding, protein):
+                        isoforms[locus][sample] = data
+                if not unknown and exact.keys() == unitig_carriers:
                     kind = "gene_carriage" if unitig_carriers == carriers.keys() else "coding_allele"
-                elif unitig_carriers == carriers.keys() and exact and exact | missing == unitig_carriers:
+                elif unitig_carriers == carriers.keys() and exact and exact.keys() | unknown == unitig_carriers:
                     # A missing CDS sequence cannot falsify carriage concordance.
                     kind = "gene_carriage"
         classifications[locus] = dict(unitig=locus, gene=gene, unitig_class=kind,
@@ -832,7 +849,7 @@ def prepare(args, stage):
         for locus in wanted - loci.keys():
             loci[locus] = dict(unitig=locus, gene="", unitig_class="unresolved",
                                label="", product="", target={}, hits=[])
-        valid = {"gene_carriage", "coding_allele", "intergenic"}
+        valid = TYPED_UNITIG_CLASSES
         opportunities = Counter(r["gene"] for r in loci.values() if r["unitig_class"] in valid)
         publications = {}
         if args.gene_context:
@@ -958,3 +975,117 @@ def prepare(args, stage):
                       witnesses_per_case=args.witnesses_per_case,
                       publication_matching=bool(args.gene_context), shared_endpoint_proposal=True),
         sources=[dict(path=str(p.resolve()), sha256=digest(p)) for p in sources]))
+
+
+def typing_detail(locus, entry, patterns, sequences, members, proteins, map_status):
+    kind, gene, hits = entry["unitig_class"], entry["gene"], entry["hits"]
+    result = dict(unitig=locus, gene=gene, unitig_class=kind, reason=kind)
+    if not hits:
+        result["reason"] = map_status.get(locus, "no_resolved_mapping").lower()
+    elif kind == "intergenic_proximity":
+        result["reason"] = "proximal_without_verified_target"
+    elif kind != "intergenic" and not fully_coding(hits):
+        result["reason"] = "mixed_or_partial_cds_overlap"
+    elif kind != "intergenic" and gene not in members:
+        result["reason"] = "cluster_missing_in_panaroo"
+    elif kind != "intergenic":
+        unitig_carriers = {sample for sample, present in zip(patterns.samples, patterns.present(locus)) if present}
+        carriers = members[gene]
+        exact, missing, multicopy = observed_cds_states(sequences[locus], carriers, proteins)
+        unknown = missing | multicopy
+        present_without_cluster = unitig_carriers - carriers.keys()
+        present_without_exact_cds = (unitig_carriers & carriers.keys()) - exact.keys() - unknown
+        exact_cds_without_unitig = exact.keys() - unitig_carriers
+        result.update(unitig_carriers=len(unitig_carriers), cluster_carriers=len(carriers),
+                      present_without_cluster=len(present_without_cluster),
+                      present_without_exact_cds=len(present_without_exact_cds),
+                      exact_cds_without_unitig=len(exact_cds_without_unitig),
+                      missing_cds=len(missing), multicopy=len(multicopy),
+                      unitig_present_missing_or_multicopy=len(unitig_carriers & unknown))
+        if kind == "unresolved":
+            reasons = {
+                "unitig_present_outside_cluster": present_without_cluster,
+                "unitig_present_without_matching_cds": present_without_exact_cds,
+                "matching_cds_without_unitig": exact_cds_without_unitig,
+                "missing_cds_records": missing,
+                "multiple_cluster_features": multicopy}
+            result["reason"] = "|".join(k for k, s in reasons.items() if s) or "unresolved_coding"
+    return result
+
+
+def audit_typing(run, prepare_manifest):
+    """Explain case eligibility using the frozen panel and its original inputs."""
+    stage = run / "prepare"
+    arguments = json.loads(prepare_manifest.read_text(encoding="utf-8"))["arguments"]
+    named_paths = ("root", "results", "work", "fasta", "unitigs", "panaroo", "gene_data")
+    config = SimpleNamespace(**{k: Path(arguments[k]) if arguments.get(k) else None for k in named_paths})
+    work, _, unitigs, panaroo, gene_data = prepare_inputs(config)
+    patterns = Patterns(work, config.results)
+    if expected := patterns.info.get("products", {}).get("patterns.bin"):
+        if digest(work / "patterns.bin") != expected:
+            raise ValueError("Discovery patterns.bin differs from its recorded checksum")
+    summary = json.loads((stage / "prepare_summary.json").read_text(encoding="utf-8"))
+    frozen_hashes = {d["path"]: d["sha256"] for d in summary["sources"]}
+    for source in (unitigs, panaroo, gene_data, config.results / "unitigs.tsv.gz"):
+        expected = frozen_hashes.get(str(source.resolve()))
+        if not expected or digest(source) != expected:
+            raise ValueError(f"Typing audit input differs from the prepared panel: {source}")
+
+    grouped = defaultdict(list)
+    for row in table(stage / "pair_support.tsv", ("pair_id", "u", "v", "u_gene", "v_gene")):
+        grouped[pair_key(row["u_gene"], row["v_gene"])].append(row)
+    selected = sorted(grouped)
+    random.Random(summary["seed"]).shuffle(selected)
+    selected = selected[:summary["selected_case_gene_pairs"]]
+    limits = summary["matching"]["witnesses_per_case"]
+    supports = {g: sorted(grouped[g], key=lambda r: (int(r["u"]), int(r["v"]))) for g in selected}
+    loci = {int(row[side]) for rows in supports.values() for row in rows for side in ("u", "v")}
+    unitig_map = json.loads((stage / "unitig_map.json").read_text(encoding="utf-8"))
+    regions = {i: unitig_map[str(i)] for i in loci}
+    statuses = {}
+    if (status_path := stage / "annotation/annotation_status.tsv").is_file():
+        statuses = {int(row["locus"]): row["status"] for row in table(status_path, ("locus", "status"))
+                    if int(row["locus"]) in regions}
+    members = panaroo_members(panaroo, set(patterns.samples), {r["gene"] for r in regions.values() if r["gene"]})
+    proteins = panaroo_sequences(gene_data, members)
+    sequences = read_unitig_sequences(unitigs, loci)
+    details = {i: typing_detail(i, regions[i], patterns, sequences, members, proteins, statuses) for i in sorted(loci)}
+    typing_reasons, witness_rows, typed_first, typed_any = Counter(), [], 0, 0
+
+    for rows in supports.values():
+        case_reasons, eligible_ordinals = set(), []
+        for number, row in enumerate(rows, 1):
+            endpoints = [details[int(row[side])] for side in ("u", "v")]
+            agreeing = all(info["gene"] == row[f"{side}_gene"] for side, info in zip(("u", "v"), endpoints))
+            eligible = agreeing and all(info["unitig_class"] in TYPED_UNITIG_CLASSES for info in endpoints)
+            if eligible:
+                eligible_ordinals.append(number)
+            for side, info in zip(("u", "v"), endpoints):
+                if number <= limits and info["unitig_class"] not in TYPED_UNITIG_CLASSES:
+                    case_reasons.update(info["reason"].split("|"))
+                if number <= limits and info["gene"] != row[f"{side}_gene"]:
+                    case_reasons.add("map_gene_mismatch")
+                witness_rows.append(dict(pair_id=row["pair_id"], witness=number,
+                                         tried_in_prepare=int(number <= limits), eligible_witness=int(eligible),
+                                         endpoint=side, expected_gene=row[f"{side}_gene"], **info))
+        typed_any += bool(eligible_ordinals)
+        if eligible_ordinals and eligible_ordinals[0] <= limits:
+            typed_first += 1
+        else:
+            typing_reasons.update(case_reasons)
+
+    fields = ("pair_id", "witness", "tried_in_prepare", "eligible_witness", "endpoint", "expected_gene",
+              "unitig", "gene", "unitig_class", "reason", "unitig_carriers", "cluster_carriers",
+              "present_without_cluster", "present_without_exact_cds", "exact_cds_without_unitig",
+              "missing_cds", "multicopy", "unitig_present_missing_or_multicopy")
+    qc = list(table(stage / "matching_qc.tsv", ("proposed", "comparable", "distal_comparable", "retained")))
+    outcome = dict(selected_case_gene_pairs=len(selected), typed_among_tried_witnesses=typed_first,
+                   typed_among_all_saved_witnesses=typed_any, prepared_typed_case_gene_pairs=summary["typed_case_gene_pairs"],
+                   excluded_case_reasons=dict(typing_reasons.most_common()), matched_sets=summary["matched_sets"],
+                   cases_with_comparable_controls=sum(int(row["comparable"]) > 0 for row in qc),
+                   cases_with_distal_comparable_controls=sum(int(row["distal_comparable"]) > 0 for row in qc))
+    if typed_first != summary["typed_case_gene_pairs"]:
+        raise ValueError("Saved case typing audit could not reproduce the prepared case count")
+    write_table(stage / "typing_qc.tsv", fields, witness_rows)
+    save_json(stage / "typing_qc.json", outcome)
+    print(json.dumps(outcome, indent=2))
