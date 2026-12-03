@@ -4,6 +4,7 @@ import csv
 from datetime import datetime, timezone
 import gzip
 from hashlib import sha256
+from itertools import combinations
 import json
 import math
 from pathlib import Path
@@ -29,14 +30,20 @@ MUTATION_FIELDS = ("record_id", "pmid", "mutated_accession", "partner_accession"
                    "hgvs", "tested_molecule", "tested_sequence_sha256", "status", "effect", "notes")
 ACT_FIELDS = ("hit_id", "pair_id", "accessions_a", "accessions_b", "pmid", "interactor_taxids",
               "assay", "interaction_type", "expansion", "negative", "record_id", "eligible")
+PDB_FIELDS = ("hit_id", "pair_id", "record_id", "chains_a", "chains_b", "accessions_a", "accessions_b", "url")
+PDB_REVIEW_FIELDS = ("hit_id", "status", "assembly_id", "chain_a", "chain_b", "pmid", "assay", "notes")
 
 
-def panel(run):
+def panel(run, *, include_unmatched=False):
     prepared = run / "prepare"
     with (prepared / "unitig_map.json").open(encoding="utf-8") as stream:
         loci = json.load(stream)
     pairs = unique(table(prepared / "matched_sets.tsv", ("pair_id", "gene_a", "gene_b",
                                                         "unitig_a", "unitig_b", "set_id", "arm")), "pair_id")
+    if include_unmatched:
+        cases = unique(table(prepared / "cases.tsv", ("pair_id", "gene_a", "gene_b", "unitig_a", "unitig_b")),
+                       "pair_id")
+        pairs = cases | pairs
     if not pairs:
         raise ValueError("The prepared panel has no complete matched sets")
     return pairs, loci
@@ -57,7 +64,7 @@ def evidence(pid, source, row, *, gene_pair=False, allele=False, site=False, eff
 
 
 def as_pair_lookup(pairs):
-    return {(r["gene_a"], r["gene_b"]): pid for pid, r in pairs.items()}
+    return {pair_key(r["gene_a"], r["gene_b"]): pid for pid, r in pairs.items()}
 
 
 def score_evidence(args, run, stage):
@@ -103,6 +110,7 @@ def score_evidence(args, run, stage):
 UNIPROT_TSV_COLUMNS = ("Entry", "Sequence", "Organism (ID)")
 UNIPROT_API = "https://rest.uniprot.org/uniprotkb/"
 INTACT_QUERY = "https://www.ebi.ac.uk/Tools/webservices/psicquic/intact/webservices/current/search/query/"
+PDB_SIFTS_URL = "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz"
 EUROPE_PMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 LITERATURE_ALIAS_COLUMNS = ("gene", "alias", "provenance")
 
@@ -316,6 +324,83 @@ def download_intact_sources(folder):
     return uniprot_path, intact_path, metadata
 
 
+def download_pdb_source(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "pdb_chain_uniprot.tsv.gz"
+    manifest = folder / "pdb_source_manifest.json"
+    if manifest.is_file():
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        if not path.is_file() or digest(path) != metadata["sha256"]:
+            raise ValueError(f"Frozen PDBe SIFTS snapshot changed or is missing: {path}")
+        return path
+    raw, headers = public_download(PDB_SIFTS_URL)
+    with tempfile.TemporaryDirectory(prefix=".download-pdb-", dir=folder) as scratch:
+        staged = Path(scratch) / path.name
+        staged.write_bytes(raw)
+        with gzip.open(staged, "rt", encoding="utf-8") as stream:
+            release = stream.readline().strip()
+            if not release.startswith("#") or stream.readline().split()[:3] != ["PDB", "CHAIN", "SP_PRIMARY"]:
+                raise ValueError("Unexpected PDBe SIFTS chain mapping format")
+        staged.replace(path)
+    save_json(manifest, dict(url=PDB_SIFTS_URL, release=release, last_modified=headers.get("Last-Modified"),
+                             retrieved_utc=datetime.now(timezone.utc).isoformat(), sha256=digest(path)))
+    return path
+
+
+def pdb_hits(path, id_gene, lookup):
+    opener = gzip.open if path.suffix == ".gz" else open
+    chains_by_entry = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
+    with opener(path, "rt", encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader((line for line in stream if line.strip() and not line.startswith("#")), delimiter="\t")
+        if not rows.fieldnames or not {"PDB", "CHAIN", "SP_PRIMARY"}.issubset(rows.fieldnames):
+            raise ValueError(f"Expected SIFTS PDB, CHAIN and SP_PRIMARY columns in {path}")
+        for row in rows:
+            accession = (row["SP_PRIMARY"] or "").strip().upper()
+            if (gene := id_gene.get(accession)) is None:
+                continue
+            entry, chain = ((row[field] or "").strip() for field in ("PDB", "CHAIN"))
+            if not re.fullmatch(r"(?:[0-9][a-z0-9]{3}|pdb_[a-z0-9]{8})", entry.lower()) or not chain:
+                raise ValueError(f"Invalid SIFTS entry or chain in {path}: {entry!r}, {chain!r}")
+            chains_by_entry[entry.upper()][gene][chain].add(accession)
+    hits = {}
+    for entry, genes in sorted(chains_by_entry.items()):
+        for a, b in combinations(sorted(genes), 2):
+            pid = lookup.get((a, b))
+            if not pid or len(genes[a].keys() | genes[b].keys()) < 2:
+                continue
+            record = dict(pair_id=pid, record_id=entry, chains_a="|".join(sorted(genes[a])),
+                          chains_b="|".join(sorted(genes[b])),
+                          accessions_a="|".join(sorted(set().union(*genes[a].values()))),
+                          accessions_b="|".join(sorted(set().union(*genes[b].values()))),
+                          url=f"https://www.rcsb.org/structure/{entry}")
+            hid = sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:24]
+            hits[hid] = dict(hit_id=hid, **record)
+    return hits
+
+
+def confirmed_pdb(hits, path):
+    review = unique(table(path, PDB_REVIEW_FIELDS), "hit_id")
+    if extra := review.keys() - hits.keys():
+        raise ValueError(f"Review includes a stale PDB hit ID: {min(extra)}")
+    if missing := hits.keys() - review.keys():
+        raise ValueError(f"{len(missing)} PDB hits need review; first missing ID {min(missing)}")
+    rows = []
+    for hid, hit in sorted(hits.items()):
+        row = review[hid]
+        status = row["status"]
+        if status not in {"pair_experiment", "rejected", "uncertain"} or not row["notes"].strip():
+            raise ValueError(f"Missing or invalid decision for PDB hit {hid}")
+        if status == "pair_experiment":
+            row["pmid"] = publication(row["pmid"])
+            if (not re.fullmatch(r"[1-9]\d*", row["assembly_id"]) or not row["assay"].strip()
+                    or row["chain_a"] == row["chain_b"] or row["chain_a"] not in hit["chains_a"].split("|")
+                    or row["chain_b"] not in hit["chains_b"].split("|")):
+                raise ValueError(f"Provide the experimental method and verified assembly and chains for PDB hit {hid}")
+            row["notes"] = f"Assembly {row['assembly_id']}, chains {row['chain_a']} and {row['chain_b']}. {row['notes']}"
+        rows.append(evidence(hit["pair_id"], "PDB", hit | row, gene_pair=status == "pair_experiment"))
+    return rows
+
+
 def uniprot(field):
     return set(re.findall(r"(?:^|\|)uniprotkb:([A-Z0-9]+(?:-\d+)?)(?=$|[|(\s])", field, flags=re.I))
 
@@ -513,8 +598,14 @@ def matched_analysis(matched, positives, searchable, ambiguous):
 
 
 def validate_intact(args, run, stage):
-    pairs, _ = panel(run)
+    pairs, _ = panel(run, include_unmatched=args.protein_only)
     lookup = as_pair_lookup(pairs)
+    matched = list(table(run / "prepare/matched_sets.tsv", ("set_id", "arm", "pair_id")))
+    matched_cases = {row["pair_id"] for row in matched if row["arm"] == "case"}
+    matched_controls = {row["pair_id"] for row in matched if row["arm"] == "control"}
+    matched_ids = matched_cases | matched_controls
+    groups = {"all_cases": pairs.keys() - matched_controls, "matched_cases": matched_cases,
+              "matched_controls": matched_controls, "unmatched_cases": pairs.keys() - matched_ids}
     fields = ("gene", "accession", "provenance")
     taxids = set(args.taxids)
     mappings = list(uniprot_sequence_mappings(args.uniprot_proteome, run / "prepare/gene_protein_hashes.tsv", taxids))
@@ -527,34 +618,51 @@ def validate_intact(args, run, stage):
     hits = mitab_hits(args.intact_mitab, id_gene, lookup, taxids)
     write_table(stage / "intact_hits.tsv", ACT_FIELDS, (hits[i] for i in sorted(hits)))
     eligible_hits = Counter(row["pair_id"] for row in hits.values() if row["eligible"])
+    structures = pdb_hits(args.pdb_sifts, id_gene, lookup) if args.pdb_sifts else {}
+    structure_counts = Counter(row["pair_id"] for row in structures.values())
+    if args.pdb_sifts:
+        write_table(stage / "pdb_hits.tsv", PDB_FIELDS, structures.values())
     searchable = {pid for pid, pair in pairs.items()
                   if all(ids_by_gene.get(pair[field]) for field in ("gene_a", "gene_b"))}
     sets = defaultdict(set)
-    for pid, pair in pairs.items():
-        sets[pair["set_id"]].add(pid)
+    for row in matched:
+        sets[row["set_id"]].add(row["pair_id"])
     coverage = [dict(pair_id=pid, gene_a=pair["gene_a"], gene_b=pair["gene_b"],
                      label_a=pair.get("label_a", ""), label_b=pair.get("label_b", ""),
                      accessions_a="|".join(sorted(ids_by_gene.get(pair["gene_a"], ()))),
                      accessions_b="|".join(sorted(ids_by_gene.get(pair["gene_b"], ()))),
                      both_accessions_resolved=int(pid in searchable),
-                     eligible_intact_records=eligible_hits[pid])
+                     eligible_intact_records=eligible_hits[pid], pdb_candidate_entries=structure_counts[pid])
                 for pid, pair in sorted(pairs.items())]
     write_table(stage / "intact_pair_coverage.tsv", tuple(coverage[0]), coverage)
-    preview = dict(matched_pairs=len(pairs), matched_sets=len(sets), both_accessions_resolved=len(searchable),
+    preview = dict(total_pairs_screened=len(pairs), matched_pairs=len(matched_ids), matched_sets=len(sets),
+                   both_accessions_resolved=len(searchable),
                    sets_with_all_accessions_resolved=sum(ids <= searchable for ids in sets.values()),
-                   pairs_with_eligible_intact_records=len(eligible_hits), eligible_intact_records=sum(eligible_hits.values()))
+                   pairs_with_eligible_intact_records=len(eligible_hits), eligible_intact_records=sum(eligible_hits.values()),
+                   pairs_with_pdb_candidates=len(structure_counts), pdb_candidate_entries=len(structures),
+                   by_group={name: dict(pairs=len(ids), accessions_resolved=len(ids & searchable),
+                                        accessions_unresolved=len(ids - searchable),
+                                        pairs_with_eligible_intact_records=len(ids & eligible_hits.keys()),
+                                        pairs_with_pdb_candidates=len(ids & structure_counts.keys()))
+                             for name, ids in groups.items()})
     save_json(stage / "preview_summary.json", preview)
     if args.intact_review is None:
         write_table(stage / "intact_review_template.tsv", ("hit_id", "status", "notes"),
                     (dict(hit_id=hid, status="", notes="") for hid, row in sorted(hits.items()) if row["eligible"]))
-        if args.preview or any(row["eligible"] for row in hits.values()):
-            print(json.dumps(preview, indent=2))
-            print(f"IntAct review files: {stage}")
-            return False
+    if args.pdb_sifts and args.pdb_review is None:
+        write_table(stage / "pdb_review_template.tsv", PDB_REVIEW_FIELDS,
+                    (dict(hit_id=hid) for hid in sorted(structures)))
+    if args.preview or (eligible_hits and not args.intact_review) or (structures and not args.pdb_review):
+        print(json.dumps(preview, indent=2))
+        print(f"Database review files: {stage}")
+        return False
     rows = confirmed_intact(hits, args.intact_review) if args.intact_review else []
+    if args.pdb_review:
+        rows.extend(confirmed_pdb(structures, args.pdb_review))
     rows += exact_mutation_evidence(args.intact_mutations, lookup, pairs, id_gene,
                                     run / "prepare/unitig_sequence_support.tsv.gz")
-    rows.extend(table(run / "evidence/regulatory_evidence.tsv", EVIDENCE_FIELDS))
+    if not args.protein_only:
+        rows.extend(table(run / "evidence/regulatory_evidence.tsv", EVIDENCE_FIELDS))
     write_table(stage / "evidence_ledger.tsv", EVIDENCE_FIELDS, rows)
     hits_by_pair = defaultdict(list)
     for row in rows:
@@ -576,10 +684,16 @@ def validate_intact(args, run, stage):
     fields = ("pair_id", "status", "accession_coverage", "gene_pair", "exact_coding_allele",
               "exact_intergenic_site", "publications")
     write_table(stage / "pair_evidence.tsv", fields, pair_rows)
-    matched = list(table(run / "prepare/matched_sets.tsv", ("set_id", "arm", "pair_id")))
+    status_by_pair = {r["pair_id"]: r["status"] for r in pair_rows}
+    statuses = ("supported", "no_qualifying_evidence", "accession_coverage_incomplete", "ambiguous")
+    coverage_rows = []
+    for name, ids in groups.items():
+        counts = Counter(status_by_pair[pid] for pid in ids)
+        coverage_rows.append(dict(group=name, pairs=len(ids), accessions_resolved=len(ids & searchable),
+                                  **{status: counts[status] for status in statuses}))
+    write_table(stage / "evidence_coverage.tsv", ("group", "pairs", "accessions_resolved", *statuses), coverage_rows)
     supported_by = {r["pair_id"]: set(filter(None, r["publications"].split("|"))) for r in pair_rows}
     result = matched_analysis(matched, {pid for pid, refs in supported_by.items() if refs}, searchable, ambiguous)
-    matched_ids = {r["pair_id"] for r in matched}
     counts = Counter(pmid for pid in matched_ids for pmid in supported_by[pid])
     top = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:1]
     sensitivity = []
@@ -590,9 +704,14 @@ def validate_intact(args, run, stage):
         sensitivity.append(dict(excluded_pmid=pmid, **estimate))
     write_table(stage / "enrichment.tsv", tuple(result), (result,))
     write_table(stage / "leave_top_publication_out.tsv", ("excluded_pmid", *result), sensitivity)
-    inputs = [args.intact_mitab, run / "evidence/source_manifest.json"]
+    inputs = [args.intact_mitab]
+    if not args.protein_only:
+        inputs.append(run / "evidence/source_manifest.json")
+    if args.pdb:
+        inputs.append(run / "evidence_sources/pdb_source_manifest.json")
     inputs.extend(p for p in (args.intact_mutations, args.intact_review, args.accessions,
-                              args.uniprot_proteome) if p)
+                              args.uniprot_proteome, args.pdb_sifts, args.pdb_review) if p)
     save_json(stage / "source_manifest.json", dict(intact_release=args.intact_release, taxids=args.taxids,
+              protein_only=args.protein_only,
               sources=[dict(path=str(p), sha256=digest(p)) for p in inputs]))
     return True

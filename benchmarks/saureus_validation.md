@@ -5,19 +5,66 @@ the confirmed KOVAR and Panaroo outputs. Relative data arguments resolve against
 The Python environment needs the KOVAR dependencies and Biopython. The prepare command also
 uses the existing Pyseer and PAN-GWES distance executables.
 
-## Prepare the matched panel
+## Run the database benchmark
 
 Run the following commands from the project directory on Zoo-Ardbeg.
 
 ~~~bash
 export ROOT="$(pwd -P)"
-run="$ROOT/benchmarks/biological_validation/saureus-pilot-01"
+run="$ROOT/benchmarks/biological_validation/saureus-database"
+pilot="$ROOT/benchmarks/biological_validation/saureus-pilot-01"
 kv() { bash "$ROOT/ko-variation/benchmarks/run_saureus_validation.sh" "$1" --root "$ROOT" --run-dir "$run" "${@:2}"; }
 
 kv preflight
-kv templates
-kv prepare --case-limit 100
+kv prepare --controls 1 --reuse-case-annotation "$pilot/prepare"
+kv validate-intact --protein-only --fetch --pdb --preview
 ~~~
+
+Omit **--reuse-case-annotation** when no pilot exists. The runner checks the prior case
+annotation against the original inputs and mapper. It remaps case loci if the cache does
+not verify and maps additional control loci for this cohort. The database run has its own
+directory because the pilot's frozen panel has different cases and controls.
+
+**prepare/cases.tsv** contains the entire eligible KOVAR set when no case limit is supplied.
+**prepare/matched_sets.tsv** contains the cases with a comparable random distal control.
+Freeze the control proposal settings before reviewing evidence. **--controls 1** aims for
+one control per matched case. Raising **--draws-per-endpoint** yields more proposals at
+greater annotation and distance-query cost.
+
+**intact/preview_summary.json** reports identifier coverage for all eligible cases, matched
+cases, matched controls and unmatched cases. Inspect **intact/intact_pair_coverage.tsv** for
+the accessions used for each pair. For unresolved genes, optionally supply a verified
+**--accessions** crosswalk and rerun the preview before making review decisions. Use strain
+locus tags and stable database cross-references to establish these mappings.
+
+Review **intact/intact_hits.tsv** against the assay and use the associated template. Review
+**intact/pdb_hits.tsv** against the PDB entry and its cited experiment. The SIFTS screen finds
+entries with distinct chains mapped to the two proteins. For a qualifying PDB record, verify
+the two *S. aureus* identities and that the chains share an interface in the same experimentally
+determined biological assembly. Record the assembly ID, two chain IDs (using the SIFTS chain
+labels), PMID, method and rationale. Apply **pair_experiment**, **rejected**, or **uncertain**
+to every queued record. Keep each review blind to case/control status.
+
+Copy and fill the generated **intact_review_template.tsv** and **pdb_review_template.tsv**
+where there are records to review. Finalize using the same source and mapping options as the
+preview. Omit each review option whose template has no records.
+
+~~~bash
+kv validate-intact --protein-only --fetch --pdb \
+  --intact-review "$run/intact_review.tsv" --pdb-review "$run/pdb_review.tsv"
+~~~
+
+The main outputs are **intact/evidence_coverage.tsv** for case and control coverage and
+review decisions, **intact/pair_evidence.tsv** for per-pair status, and **intact/enrichment.tsv**
+for the matched comparison. Only matched sets with resolved identifiers and classifiable
+evidence contribute to enrichment. Unmatched cases contribute to descriptive recovery.
+**intact/leave_top_publication_out.tsv** checks the contribution of the most frequent paper.
+A PDB interface supports the gene pair. Exact-allele calls require experimentally tested,
+reconciled sequence states via **--intact-mutations**. Both claims are tracked in the evidence
+ledger. **evidence_sources** contains checksummed UniProt, IntAct and PDBe SIFTS snapshots.
+Use **--pdb-sifts** instead of **--pdb** if you already have a frozen SIFTS chain-mapping TSV.
+
+## Preparation options
 
 For a pilot prepared before the strict allele rule, use **kv prepare --case-limit 100 --replace-pilot**
 with the same run directory. This refreshes the existing panel and invalidates its old typing
@@ -89,7 +136,7 @@ intergenic hit labelled **intergenic_proximity** in the audit. For later interge
 **--regulatory-targets** records a target cluster, reference, contig, variant coordinate and a
 citation supporting the assignment independently of the relationship under review.
 
-## Score the evidence and run IntAct validation
+## Optional regulatory scoring and literature review
 
 Start the blinded IntAct review and accession coverage check with the matched panel.
 
@@ -104,8 +151,8 @@ panel and accession coverage counts, including complete matched sets. **intact/i
 and **intact/intact_review_template.tsv** list records for review. This preview uses just the
 matched pairs and precedes the reviewed regulatory input.
 
-Run the same PubMed-indexed Europe PMC search for every matched case and control when
-curated database evidence is sparse.
+For a separate literature review, run the same PubMed-indexed Europe PMC search for every
+matched case and control.
 
 ~~~bash
 kv search-literature

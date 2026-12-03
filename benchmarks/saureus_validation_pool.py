@@ -391,6 +391,15 @@ def run_mapper(args, stage, wanted, fasta, unitigs, panaroo, bakta, *, controls=
     if wanted <= cached:
         print(f"[validation] reusing {len(cached):,} mapped locus queries from {mapping}", flush=True)
         return mapping / "locus_to_gene.tsv", cached
+    prior = getattr(args, "reuse_case_annotation", None)
+    if prior and not controls:
+        prior_mapping = prior / "annotation"
+        cached = existing_annotation_loci(args, prior / "pairs_to_map.tsv", prior_mapping,
+                                          fasta, unitigs, panaroo, bakta)
+        if wanted <= cached:
+            print(f"[validation] reusing {len(cached):,} mapped locus queries from {prior_mapping}", flush=True)
+            return prior_mapping / "locus_to_gene.tsv", cached
+        print("[validation] prior case annotation cache did not verify; mapping case loci", flush=True)
     write_table(source, ("u", "v"), (dict(u=i, v=i) for i in sorted(wanted)), preserve_identical=True)
     status = annotation_inputs.main(["--selected", str(source), "--fasta", str(fasta), "--unitigs", str(unitigs),
                                      "--panaroo", str(panaroo), "--bakta", str(bakta), "--out", str(mapping),

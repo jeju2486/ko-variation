@@ -256,6 +256,68 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     assert before == pool.digest(archive)
 
 
+def test_protein_database_screen_includes_unmatched_cases_without_using_them_for_enrichment(tmp_path, monkeypatch):
+    run = tmp_path / "database"
+    prepare = run / "prepare"
+    prepare.mkdir(parents=True)
+    fields = ("pair_id", "gene_a", "gene_b", "unitig_a", "unitig_b")
+    cases = [dict(zip(fields, pair)) for pair in (
+        ("matched", "alpha", "beta", 0, 1), ("unmatched", "delta", "epsilon", 3, 4),
+        ("unresolved", "eta", "theta", 5, 6))]
+    control = dict(zip(fields, ("control", "alpha", "gamma", 0, 2)))
+    case_path = tsv(prepare / "cases.tsv", fields, cases)
+    matched_path = tsv(prepare / "matched_sets.tsv", ("set_id", "arm", *fields), (
+        dict(set_id="matched", arm="case", **cases[0]), dict(set_id="matched", arm="control", **control)))
+    loci = text(prepare / "unitig_map.json", "{}")
+    pool.save_json(prepare / "prepare_summary.json", {"case_selection": "allele_resolved_then_sampled"})
+    pool.save_json(prepare / "complete.json", dict(outputs={p.name: pool.digest(p)
+                   for p in (case_path, matched_path, loci, prepare / "prepare_summary.json")}))
+    genes = ("alpha", "beta", "gamma", "delta", "epsilon", "eta")
+    accessions = tsv(tmp_path / "accessions.tsv", ("gene", "accession", "provenance"),
+                     [dict(gene=gene, accession=f"P0000{i}", provenance="synthetic")
+                      for i, gene in enumerate(genes, 1)])
+    source = gzip.compress(b"# example release\nPDB\tCHAIN\tSP_PRIMARY\n1ABC\tA\tP00001\n1ABC\tB\tP00002\n"
+                           b"2DEF\tA\tP00004\n2DEF\tB\tP00005\n3ABC\tA\tP00001\n3ABC\tA\tP00003\n")
+    downloads = []
+
+    def download(url):
+        assert url == annotation_evidence.PDB_SIFTS_URL
+        downloads.append(url)
+        return source, {}
+
+    monkeypatch.setattr(annotation_evidence, "public_download", download)
+    mitab = text(tmp_path / "intact.tsv", "# intentionally empty\n")
+    cmd = stage_args("validate-intact", tmp_path, run, "--protein-only", "--pdb", "--intact-mitab", str(mitab),
+                     "--intact-release", "synthetic", "--accessions", str(accessions))
+    assert cli.main([*cmd, "--preview"]) == 0
+    stage = run / "intact"
+    hits = rows(stage / "pdb_hits.tsv")
+    assert {hit["pair_id"] for hit in hits} == {"matched", "unmatched"}
+    assert all("arm" not in hit and "set_id" not in hit for hit in hits)
+    preview = json.loads((stage / "preview_summary.json").read_text())
+    assert preview["by_group"]["all_cases"]["pairs"] == 3
+    assert preview["by_group"]["all_cases"]["accessions_unresolved"] == 1
+    assert cli.main(cmd) == 0 and not (stage / "complete.json").exists()
+
+    review = tsv(tmp_path / "pdb_review.tsv", annotation_evidence.PDB_REVIEW_FIELDS,
+                 [dict(hit_id=hit["hit_id"], status="pair_experiment", assembly_id="1", chain_a="A",
+                       chain_b="B", pmid="123", assay="X-ray diffraction", notes="synthetic interface")
+                  for hit in hits])
+    assert cli.main([*cmd, "--pdb-review", str(review)]) == 0
+    assert len(downloads) == 1
+    assert not (run / "evidence").exists()
+    scored = {row["pair_id"]: row for row in rows(stage / "pair_evidence.tsv")}
+    assert scored["unmatched"]["status"] == "supported"
+    assert scored["unresolved"]["status"] == "accession_coverage_incomplete"
+    assert scored["matched"]["exact_coding_allele"] == "0"
+    enrichment = rows(stage / "enrichment.tsv")[0]
+    assert (enrichment["case_pairs"], enrichment["supported_cases"], enrichment["supported_controls"]) == ("1", "1", "0")
+    coverage = {row["group"]: row for row in rows(stage / "evidence_coverage.tsv")}
+    assert coverage["all_cases"]["supported"] == "2" and coverage["matched_cases"]["supported"] == "1"
+    final = json.loads((stage / "complete.json").read_text())
+    assert final["outputs"]["pdb_hits.tsv"] == pool.digest(stage / "pdb_hits.tsv")
+
+
 def test_synonymous_unitig_cannot_get_protein_specific_evidence(tmp_path):
     molecule_hash = sha256(b"MA").hexdigest()
     cds_hash = sha256(b"ATGGCATAA").hexdigest()

@@ -9,10 +9,11 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 - The supplementary S. aureus biological validation workflow prepares matched
   distal controls, records reviewed experimental evidence, and packages reviewed
-  candidate inputs for AlphaFold 3. Run the Zoo-Ardbeg preflight and pilot
-  before interpreting match yield or evidence recovery. The initial matched
-  cohort requires resolved coding alleles at both endpoints for cases and
-  controls. Production match yield for the revised pilot is unmeasured.
+  candidate inputs for AlphaFold 3. The database-first Zoo-Ardbeg run screens
+  all well-localised coding-allele cases and comparable distal controls through
+  frozen IntAct/IMEx and PDBe SIFTS data. Assay and assembly review precedes
+  enrichment on matched sets with complete identifier coverage. Full-cohort
+  yield is pending.
 
 - Development v0.9.5 adds bounded tiled admission for tree-backed PC
   hierarchy search, cached batched tree scores with early rejection, and

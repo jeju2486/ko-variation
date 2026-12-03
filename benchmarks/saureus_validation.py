@@ -13,8 +13,8 @@ from threadpoolctl import threadpool_limits
 from ko_variation.discovery_store import digest
 from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save_json, write_table
 from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIELDS, REG_FIELDS,
-                                          download_intact_sources, score_evidence, search_literature,
-                                          validate_intact)
+                                          download_intact_sources, download_pdb_source, score_evidence,
+                                          search_literature, validate_intact)
 from .saureus_validation_af3 import export_af3, rank_candidates
 
 
@@ -48,6 +48,7 @@ def parser():
     inputs(c)
     for name, help_text in (
             ("annotation", "Existing shared locus_to_gene.tsv covering cases and control proposals"),
+            ("reuse-case-annotation", "Existing prepare directory with a verified case annotation cache"),
             ("bakta", "Bakta sample directories"),
             ("gff-dir", "Panaroo input GFFs with embedded DNA if recovery is needed"),
             ("graph-paths", "PAN-GWES graph .paths file"),
@@ -89,8 +90,9 @@ def parser():
     c.add_argument("--regulatory-release", nargs=2, required=True, metavar=("COLLECTF", "AUREOWIKI"),
                    help="Release/access labels for the frozen CollecTF and AureoWiki sources")
 
-    c = stage("validate-intact", "Match a frozen IntAct export, then calculate enrichment after review")
-    c.add_argument("--preview", action="store_true", help="Generate the blinded matched-panel review and coverage files")
+    c = stage("validate-intact", "Match frozen protein evidence and calculate enrichment after review")
+    c.add_argument("--preview", action="store_true", help="Generate blinded review files and cohort coverage")
+    c.add_argument("--protein-only", action="store_true", help="Run without reviewed regulatory evidence")
     c.add_argument("--fetch", action="store_true", help="Fetch or reuse public IntAct/UniProt snapshots for S. aureus")
     c.add_argument("--intact-mitab", type=Path, help="IntAct/IMEx MITAB 2.6 or 2.7, optionally gzipped")
     c.add_argument("--intact-release")
@@ -99,6 +101,10 @@ def parser():
     coverage.add_argument("--uniprot-proteome", type=Path, help="Frozen UniProt TSV with Entry, Sequence, Organism (ID)")
     c.add_argument("--intact-review", type=Path, help="Completed IntAct hit-review TSV")
     c.add_argument("--intact-mutations", type=Path, help="Normalized IMEx mutations review TSV")
+    pdb = c.add_mutually_exclusive_group()
+    pdb.add_argument("--pdb", action="store_true", help="Fetch or reuse the public PDBe SIFTS chain mapping")
+    pdb.add_argument("--pdb-sifts", type=Path, help="Use a frozen SIFTS pdb_chain_uniprot.tsv[.gz] instead")
+    c.add_argument("--pdb-review", type=Path, help="Completed review of experimental PDB assemblies")
     c.add_argument("--taxids", nargs="+",
                    help="Accepted S. aureus NCBI taxids, including any verified strain taxids")
 
@@ -128,6 +134,10 @@ def resolve_paths(args):
         import sys
         if args.bakta and args.gff_dir:
             raise ValueError("Choose --bakta or --gff-dir")
+        if args.annotation and args.reuse_case_annotation:
+            raise ValueError("Choose --annotation or --reuse-case-annotation")
+        if args.reuse_case_annotation and not args.reuse_case_annotation.is_dir():
+            raise ValueError(f"Missing prepare directory: {args.reuse_case_annotation}")
         if not args.pyseer_python:
             previous = args.map_dir / "annotation/annotation_summary.json"
             candidates = [args.root / "pyseer_annotation_env/bin/python"]
@@ -162,8 +172,10 @@ def resolve_paths(args):
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
     if args.command == "validate-intact":
-        if args.preview and args.intact_review:
-            raise ValueError("Use --preview to generate the review, then --intact-review to score it")
+        if args.preview and (args.intact_review or args.pdb_review):
+            raise ValueError("Use --preview to generate the review files before passing reviewed decisions")
+        if args.pdb_review and not (args.pdb or args.pdb_sifts):
+            raise ValueError("Supply --pdb or --pdb-sifts with --pdb-review")
         if args.fetch:
             if args.intact_mitab or args.intact_release or args.uniprot_proteome or args.taxids:
                 raise ValueError("Choose --fetch for a public snapshot or supply your own source files and taxids")
@@ -215,7 +227,7 @@ STAGES = {
     "validate-intact": ("intact", ("prepare", "evidence"), ("evidence_ledger.tsv", "pair_evidence.tsv",
                          "enrichment.tsv", "leave_top_publication_out.tsv", "source_manifest.json",
                          "accession_crosswalk.tsv", "intact_hits.tsv", "intact_pair_coverage.tsv",
-                         "preview_summary.json")),
+                         "preview_summary.json", "evidence_coverage.tsv")),
     "rank-candidates": ("candidates", ("prepare", "intact"), ("shortlist.tsv", "candidate_ranking.tsv",
                         "source_manifest.json")),
     "export-af3": ("af3", ("prepare", "candidates"), ("bundle/af3_jobs.tsv", "bundle/manifest.json",
@@ -257,7 +269,7 @@ def run_stage(args):
     name, dependencies, outputs = STAGES[args.command]
     folder = run / name
     folder.mkdir(parents=True, exist_ok=True)
-    if args.command == "validate-intact" and args.preview:
+    if args.command == "validate-intact" and (args.preview or args.protein_only):
         dependencies = ("prepare",)
     marker = folder / "complete.json"
     with closing(sqlite3.connect(folder / ".stage.lock.sqlite", timeout=0)) as db:
@@ -272,12 +284,19 @@ def run_stage(args):
             print("[validation] preparing frozen public IntAct and UniProt snapshots", flush=True)
             args.uniprot_proteome, args.intact_mitab, metadata = download_intact_sources(run / "evidence_sources")
             args.intact_release, args.taxids = metadata["intact_release"], metadata["taxids"]
+        if args.command == "validate-intact" and args.pdb:
+            print("[validation] preparing frozen public PDBe SIFTS snapshot", flush=True)
+            args.pdb_sifts = download_pdb_source(run / "evidence_sources")
         arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
                      if field != "replace_pilot"}
         if marker.is_file():
             existing = json.loads(marker.read_text(encoding="utf-8"))
+            previous_arguments = existing["arguments"]
+            for field in ("reuse_case_annotation", "protein_only", "pdb", "pdb_sifts", "pdb_review"):
+                if field in arguments and field not in previous_arguments and not arguments[field]:
+                    previous_arguments[field] = arguments[field]
             if ((name != "prepare" or allele_pilot_prepared(run))
-                    and existing["arguments"] == arguments and existing["dependencies"] == parents
+                    and previous_arguments == arguments and existing["dependencies"] == parents
                     and existing["inputs"] == stage_input_digests(args, folder)):
                 check_stage(run, name)
                 print(f"Reusing verified completed stage: {folder}")
@@ -305,6 +324,8 @@ def run_stage(args):
         elif args.command == "validate-intact":
             if not validate_intact(args, run, folder):
                 return
+            if args.pdb_sifts:
+                outputs = (*outputs, "pdb_hits.tsv")
         elif args.command == "rank-candidates":
             if not rank_candidates(args, run, folder):
                 return
