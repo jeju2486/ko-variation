@@ -1,0 +1,240 @@
+from hashlib import sha256
+import csv
+import gzip
+import json
+from pathlib import Path
+import sqlite3
+import tarfile
+
+import numpy as np
+
+from benchmarks import saureus_validation as cli
+from benchmarks import saureus_validation_pool as pool
+from benchmarks.saureus_validation_af3 import SEARCH_FIELDS
+from benchmarks.saureus_validation_evidence import MUTATION_FIELDS, exact_mutation_evidence, matched_analysis
+
+
+def text(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def gzipped(path, content):
+    with gzip.open(path, "wt") as stream:
+        stream.write(content)
+    return path
+
+
+def tsv(path, fields, rows):
+    pool.write_table(path, fields, rows)
+    return path
+
+
+def rows(path):
+    return list(pool.table(path))
+
+
+def fixture(root):
+    results = root / "kovar_output/saureus/discovery/results"
+    checkpoint = results / ".kovar_work"
+    checkpoint.mkdir(parents=True)
+    map_dir = root / "kovar_output/saureus/plots/functional_map"
+    map_dir.mkdir(parents=True)
+    upstream = root / "pangwes_saureus_output/saureus"
+    panaroo = root / "panaroo_saureus_output/saureus"
+    patterns = np.array([[1,1,1,1,1,1,0,0,0,0,0,0],
+                         [1,1,1,0,0,0,1,1,1,0,0,0],
+                         [1,0,1,0,1,0,1,0,1,0,1,0],
+                         [0,1,0,1,0,1,0,1,0,1,0,1]], dtype=np.uint8)
+    samples = [f"s{i:02}" for i in range(12)]
+    genes = ["alpha", "beta", "delta", "gamma"]
+    dna = ("GCA", "TTC", "AAG", "CGG")
+    proteins = ("MA", "MF", "MK", "MR")
+    np.packbits(patterns, axis=1, bitorder="little").tofile(checkpoint / "patterns.bin")
+    np.save(checkpoint / "K.npy", np.eye(12))
+    pool.save_json(checkpoint / "prepared.json", dict(n=12, samples=samples, loci=4, patterns=4,
+                                                      packed_width=2, shared_covariance=True))
+    fasta = text(results.parent / "prepared_inputs/saureus_k61.sample_ids.fasta",
+                 "".join(f">{s}\n{''.join('C' if v else 'A' for v in patterns[:, i])}\n"
+                         for i, s in enumerate(samples)))
+    unitigs = text(upstream / "saureus_k61.unitigs", "".join(f"{i} {seq}\n" for i, seq in enumerate(dna)))
+    with sqlite3.connect(checkpoint / "work.sqlite") as db:
+        db.executescript("CREATE TABLE meta(key TEXT, value TEXT); CREATE TABLE decisions(u INT,v INT,final INT);")
+        db.execute("INSERT INTO meta VALUES (?,?)", ("distance_identity", json.dumps(
+            dict(k=3, distal_bp=100, unitigs=pool.digest(unitigs)))))
+        db.executemany("INSERT INTO decisions VALUES (?,?,?)",
+                       ((i, j, 1 if (i,j) == (0,1) else -1) for i in range(4) for j in range(i+1, 4)))
+    pool.save_json(results / "run_summary.json", dict(raw_p_threshold=0.01, final_min_cell_count=1,
+                                                     samples=12, unique_patterns=4))
+    pool.save_json(results / "run_identity.json", dict(inputs={"fasta": pool.digest(fasta)}))
+    gzipped(results / "unitigs.tsv.gz", "unitig_id\tpattern_id\tpresent\tn_samples\n" +
+            "".join(f"{i}\t{i}\t6\t12\n" for i in range(4)))
+    gzipped(results / "associations.tsv.gz", "u\tv\tdistance_status\tmin_distance\tconnected_genomes\tp_upper\tp_exact\n"
+            "0\t1\tDISTAL\t1200\t5\t0.001\t0.001\n")
+    gzipped(map_dir / "gene_pair_support.tsv.gz", "u\tv\tu_gene\tv_gene\tgene_a\tgene_b\tp_upper\tmin_distance\n"
+            "0\t1\talpha\tbeta\talpha\tbeta\t0.001\t1200\n")
+    panaroo.mkdir(parents=True)
+    with (panaroo / "gene_presence_absence_roary.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Gene", *samples])
+        for i, gene in enumerate(genes):
+            writer.writerow([gene, *(f"{s}_{gene}" if patterns[i, j] else "" for j, s in enumerate(samples))])
+    with (panaroo / "gene_data.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["gff_file", "clustering_id", "annotation_id", "prot_sequence", "dna_sequence"])
+        for i, gene in enumerate(genes):
+            for j, sample in enumerate(samples):
+                if patterns[i,j]:
+                    writer.writerow([sample, f"{sample}_{gene}", f"{sample}_{gene}", proteins[i], "ATG"+dna[i]+"TAA"])
+    annotation = tsv(root / "locus_to_gene.tsv", ("locus", "gene", "annotation_evidence"),
+                     (dict(locus=i, gene=gene, annotation_evidence=json.dumps(
+                           [dict(annotation_class="coding", hit_start=4, hit_end=6, gene_start=1, gene_end=9)]))
+                      for i, gene in enumerate(genes)))
+    return annotation
+
+
+def stage_args(command, root, run, *extras):
+    return [command, "--root", str(root), "--run-dir", str(run), *extras]
+
+
+def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    annotation = fixture(project)
+    run = project / "benchmarks/biological_validation/example-001"
+    elsewhere = tmp_path / "other"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    def recorded_distances(proposals, args, stage, unitigs, graph, provenance):
+        for u, v in provenance:
+            assert (u, v) == (0, 1)
+        return {key: (1200, 5) for key in set(proposals) | set(provenance)}
+
+    monkeypatch.setattr(pool, "query_distances", recorded_distances)
+
+    def invoke(command, *extras):
+        assert cli.main(stage_args(command, project, run, *map(str, extras))) == 0
+
+    invoke("preflight")
+    invoke("templates")
+    invoke("prepare", "--annotation", annotation, "--controls", 1, "--lineage-caliper", 5)
+    cases = rows(run / "prepare/cases.tsv")
+    assert len(cases) == 1 and cases[0]["class_a"] == "gene_carriage"
+    selected = rows(run / "prepare/matched_sets.tsv")
+    assert len(selected) == 2 and selected[1]["score_source"] == "saved_decision"
+    control = selected[1]
+    assert set([control["gene_a"], control["gene_b"]]) != {"alpha", "beta"}
+    assert "arm" not in rows(run / "prepare/pair_review.tsv")[0]
+
+    templates = run / "input_templates"
+    invoke("score-evidence", "--regulatory-evidence", templates / "regulatory_evidence.tsv",
+           "--regulatory-release", "frozen-collectf", "frozen-aureowiki")
+    accessions = dict(zip(("alpha", "beta", "delta", "gamma"), ("P00001", "P00002", "P00003", "P00004")))
+    accessions_file = tsv(project / "accessions.tsv", ("gene", "accession", "provenance"),
+                          (dict(gene=g, accession=a, provenance="synthetic") for g, a in accessions.items()))
+    mitab = ["-"] * 42
+    mitab[0] = "uniprotkb:" + accessions[control["gene_a"]]
+    mitab[1] = "uniprotkb:" + accessions[control["gene_b"]]
+    mitab[6], mitab[8], mitab[9], mitab[10], mitab[13], mitab[35] = (
+        'psi-mi:"MI:0018"(two hybrid)', "pubmed:123", "taxid:1280", "taxid:1280", "intact:EBI-1", "false")
+    spoke = mitab.copy()
+    spoke[13], spoke[15] = "intact:EBI-2", "spoke expansion"
+    mitab_path = text(project / "intact.tsv", "\t".join(mitab) + "\n" + "\t".join(spoke) + "\n")
+    act = ["--intact-mitab", mitab_path, "--intact-release", "synthetic", "--accessions", accessions_file]
+    invoke("validate-intact", *act)
+    assert not (run / "intact/complete.json").exists()
+    hits = rows(run / "intact/intact_hits.tsv")
+    eligible = [hit for hit in hits if hit["eligible"] == "1"]
+    assert len(hits) == 2 and len(eligible) == 1
+    review = tsv(project / "intact_review.tsv", ("hit_id", "status", "notes"),
+                 [dict(hit_id=eligible[0]["hit_id"], status="pair_experiment", notes="synthetic")])
+    invoke("validate-intact", *act, "--intact-review", review)
+    enrichment = rows(run / "intact/enrichment.tsv")[0]
+    assert (enrichment["supported_cases"], enrichment["supported_controls"]) == ("0", "1")
+
+    approved = tsv(project / "housekeeping.tsv", ("gene", "function", "compartment", "citation"),
+                   [dict(gene=g, function="central_metabolism", compartment="cytosol", citation="synthetic")
+                    for g in ("alpha", "beta")])
+    invoke("rank-candidates", "--housekeeping", approved)
+    search_id = rows(run / "candidates/prior_search_template.tsv")[0]["pair_id"]
+    prior = tsv(project / "prior.tsv", SEARCH_FIELDS, [dict(
+        pair_id=search_id, date="2020-01-01", literature_status="no_report", literature_query="a AND b",
+        intact_status="no_report", intact_query="P00001 P00002", pdb_status="no_report", pdb_query="a; b",
+        ortholog_precedent="no", notes="synthetic")])
+    invoke("rank-candidates", "--housekeeping", approved, "--prior-search", prior)
+    invoke("export-af3", "--seeds", 17, 53)
+    archive = run / f"af3/{run.name}.af3-input.tar.gz"
+    before = pool.digest(archive)
+    assert archive.with_name(archive.name + ".sha256").read_text().startswith(before)
+    with tarfile.open(archive) as tar:
+        assert all(not Path(m.name).is_absolute() and m.isfile() for m in tar.getmembers())
+        local = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+    assert len(local) == 4
+    bundle = f"{run.name}/"
+    for line in local[bundle + "SHA256SUMS"].decode().splitlines():
+        expected, name = line.split("  ")
+        assert expected == sha256(local[bundle + name]).hexdigest()
+    document = json.loads(local[bundle + f"inputs/{search_id}.json"])
+    assert document["dialect"] == "alphafold3" and document["modelSeeds"] == [17, 53]
+    chains = [x["protein"] for x in document["sequences"]]
+    assert chains == [{"id": "A", "sequence": "MA"}, {"id": "B", "sequence": "MF"}]
+    invoke("export-af3", "--seeds", 17, 53)
+    assert before == pool.digest(archive)
+
+
+def test_synonymous_unitig_cannot_get_protein_specific_evidence(tmp_path):
+    molecule_hash = sha256(b"MA").hexdigest()
+    cds_hash = sha256(b"ATGGCATAA").hexdigest()
+    variants = tsv(tmp_path / "mutations.tsv", MUTATION_FIELDS, [
+        dict(record_id=molecule, pmid="100", mutated_accession="P0001", partner_accession="P0002",
+             assay="synthetic", hgvs="reviewed", tested_molecule=molecule, tested_sequence_sha256=signature,
+             status="mutation_only", effect="no_effect", notes="synthetic")
+        for molecule, signature in (("protein", molecule_hash), ("cds", cds_hash))])
+    sequence = text(tmp_path / "sequences.tsv",
+                    "unitig\tunitig_present\tprotein_sha256\tcds_sha256\n"
+                    f"123\t1\t{molecule_hash}\t{cds_hash}\n"
+                    f"123\t0\t{molecule_hash}\t{sha256(b'ATGGCTTAA').hexdigest()}\n")
+    found = exact_mutation_evidence(variants, {("a", "b"): "pair"}, {
+        "pair": dict(gene_a="a", class_a="coding_allele", unitig_a="123")},
+        {"P0001": "a", "P0002": "b"}, sequence)
+    assert [r["exact_coding_allele"] for r in found] == [0, 1]
+    assert [r["variant_effect"] for r in found] == ["", "no_effect"]
+
+
+def test_matched_analysis_tracks_coverage_and_recovers_odds_ratio():
+    records, positives = [], set()
+    for i in range(12):
+        for arm in ("case", "control"):
+            identifier = f"{i}_{arm}"
+            records.append(dict(set_id=i, arm=arm, gene_a=identifier, gene_b=f"{identifier}_b",
+                                pair_id=identifier))
+            if (i < 9) == (arm == "case"):
+                positives.add(identifier)
+    searchable = {r["pair_id"] for r in records}
+    result = matched_analysis(records, positives, searchable, set())
+    assert result["status"] == "estimated"
+    assert np.isclose(result["odds_ratio"], 3)
+    assert matched_analysis(records, positives, searchable, {"0_case"})["incomplete_sets"] == 1
+
+
+
+def test_unqueried_control_is_scored_without_mutating_checkpoint(tmp_path):
+    fixture(tmp_path)
+    results = tmp_path / "kovar_output/saureus/discovery/results"
+    work = results / ".kovar_work"
+    np.save(work / "K_values.npy", np.ones(12))
+    np.save(work / "K_vectors.npy", np.eye(12))
+    db_path = work / "work.sqlite"
+    with sqlite3.connect(db_path) as db:
+        db.execute("DELETE FROM decisions WHERE u=0 AND v=1")
+        db.execute("UPDATE decisions SET final=0 WHERE u=0 AND v=2")
+        db.execute("UPDATE decisions SET final=-2 WHERE u=0 AND v=3")
+    before = pool.digest(db_path)
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+        scorer = pool.ControlScores(pool.Patterns(work, results), db, results, 0.01)
+        certified, method, p_value = scorer.certify(0, 1)
+        assert certified and method == "OK" and 0.01 < p_value <= 1
+        assert scorer.certify(0, 2)[1] == "OK"
+        assert scorer.certify(0, 3) == (False, "saved_decision", "")
+    assert pool.digest(db_path) == before

@@ -7,6 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- The supplementary S. aureus biological validation workflow prepares matched
+  distal controls, records reviewed experimental evidence, and packages reviewed
+  candidate inputs for AlphaFold 3. Run the Zoo-Ardbeg preflight and pilot
+  before interpreting match yield or evidence recovery. Local synthetic checks
+  do not establish production enrichment or structural prediction results.
+
 - Development v0.9.5 adds bounded tiled admission for tree-backed PC
   hierarchy search, cached batched tree scores with early rejection, and
   compact coarse misses. PC selection and the testing family are unchanged.

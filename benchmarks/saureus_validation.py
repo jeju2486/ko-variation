@@ -1,0 +1,276 @@
+"""Run the S. aureus validation benchmark on Zoo-Ardbeg and export AF3 inputs."""
+import argparse
+from contextlib import closing
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+
+from threadpoolctl import threadpool_limits
+from ko_variation.discovery_store import digest
+from .saureus_validation_pool import prepare, prepare_inputs, save_json, write_table
+from .saureus_validation_evidence import MUTATION_FIELDS, REG_FIELDS, score_evidence, validate_intact
+from .saureus_validation_af3 import export_af3, rank_candidates
+
+
+def parser():
+    result = argparse.ArgumentParser(description=__doc__)
+    commands = result.add_subparsers(dest="command", required=True)
+
+    def stage(name, help_text):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--root", type=Path, default=os.environ.get("ROOT"),
+                             help="Project root. Path arguments are relative to this root.")
+        command.add_argument("--run-dir", type=Path, required=True, help="Separate validation output directory")
+        return command
+
+    def inputs(command):
+        for field, help_text in (
+                ("results", "Discovery results directory (default: kovar_output/saureus/discovery/results)"),
+                ("map-dir", "Functional map directory (default: kovar_output/saureus/plots/functional_map)"),
+                ("work", "Local copy of the discovery checkpoint (default: results/.kovar_work)"),
+                ("fasta", "Retained discovery's sample-ID pseudo-FASTA"),
+                ("unitigs", "Original graph unitig ID and DNA sequence file"),
+                ("panaroo", "Panaroo gene_presence_absence[_roary].csv"),
+                ("gene-data", "Panaroo gene_data.csv")):
+            command.add_argument("--"+field, type=Path, help=help_text)
+
+    stage("templates", "Create empty schemas for reviewed inputs")
+    c = stage("preflight", "Resolve the Zoo-Ardbeg input directories")
+    inputs(c)
+    c = stage("prepare", "Construct the blinded validation panel")
+    inputs(c)
+    for name, help_text in (
+            ("annotation", "Existing shared locus_to_gene.tsv covering cases and control proposals"),
+            ("bakta", "Bakta sample directories"),
+            ("gff-dir", "Panaroo input GFFs with embedded DNA if recovery is needed"),
+            ("graph-paths", "PAN-GWES graph .paths file"),
+            ("edges", "PAN-GWES graph .edges file, needed by some binary versions"),
+            ("regulatory-targets", "Independently mapped intergenic targets and variant coordinates"),
+            ("gene-context", "Optional gene-level publication counts collected before pair review")):
+        c.add_argument("--"+name, type=Path, help=help_text)
+    c.add_argument("--unitig-distance", default=os.environ.get("UNITIG_DISTANCE", "unitig_distance"),
+                   help="PAN-GWES executable or path")
+    c.add_argument("--pyseer-python", default=os.environ.get("PYSEER_PYTHON"), help="Pyseer Python executable")
+    c.add_argument("--controls", type=int, default=3)
+    c.add_argument("--draws-per-endpoint", type=int, default=16)
+    c.add_argument("--witnesses-per-case", type=int, default=4,
+                   help="Maximum original map witnesses tried per gene pair by unitig ID")
+    c.add_argument("--case-limit", type=int, default=0, help="Seeded case sample size for a pilot. Zero uses all.")
+    c.add_argument("--seed", type=int, default=42)
+    c.add_argument("--nearby-bp", type=int, default=500)
+    c.add_argument("--threads", type=int, default=4)
+    c.add_argument("--distance-memory-mb", type=int, default=2000)
+    c.add_argument("--frequency-caliper", type=float, default=0.05)
+    c.add_argument("--gene-frequency-caliper", type=float, default=0.10)
+    c.add_argument("--lineage-caliper", type=float, default=0.30)
+    c.add_argument("--connected-caliper", type=float, default=0.25)
+    c.add_argument("--distance-ratio", type=float, default=4)
+    c.add_argument("--opportunity-ratio", type=float, default=8)
+    c.add_argument("--publication-ratio", type=float, default=4)
+
+    c = stage("score-evidence", "Match reviewed regulatory evidence to the blinded panel")
+    c.add_argument("--regulatory-evidence", type=Path, required=True, help="Frozen reviewed regulatory TSV")
+    c.add_argument("--regulatory-release", nargs=2, required=True, metavar=("COLLECTF", "AUREOWIKI"),
+                   help="Release/access labels for the frozen CollecTF and AureoWiki sources")
+
+    c = stage("validate-intact", "Match a frozen IntAct export, then calculate enrichment after review")
+    c.add_argument("--intact-mitab", type=Path, required=True, help="IntAct/IMEx MITAB 2.6 or 2.7, optionally gzipped")
+    c.add_argument("--intact-release", required=True)
+    coverage = c.add_argument_group("Accession mapping (supply at least one)")
+    coverage.add_argument("--accessions", type=Path, help="Reviewed Panaroo gene-to-UniProt mappings TSV")
+    coverage.add_argument("--uniprot-proteome", type=Path, help="Frozen UniProt TSV with Entry, Sequence, Organism (ID)")
+    c.add_argument("--intact-review", type=Path, help="Completed IntAct hit-review TSV")
+    c.add_argument("--intact-mutations", type=Path, help="Normalized IMEx mutations review TSV")
+    c.add_argument("--taxids", nargs="+", default=["1280"],
+                   help="Accepted S. aureus NCBI taxids, including any verified strain taxids")
+
+    c = stage("rank-candidates", "Generate a search queue and freeze reviewed unknown pairs")
+    c.add_argument("--housekeeping", type=Path, required=True, help="Reviewed housekeeping cluster list")
+    c.add_argument("--prior-search", type=Path, help="Completed prior-interaction search log")
+    c.add_argument("--limit", type=int, default=10)
+
+    c = stage("export-af3", "Write a checksummed AlphaFold 3 input archive")
+    c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
+    return result
+
+
+def resolve_paths(args):
+    args.root = (args.root or Path.cwd()).expanduser().resolve()
+    for field, value in vars(args).items():
+        if isinstance(value, Path):
+            setattr(args, field, (args.root / value.expanduser()).resolve())
+    if args.command in {"prepare", "preflight"}:
+        args.results = args.results or args.root / "kovar_output/saureus/discovery/results"
+        args.map_dir = args.map_dir or args.root / "kovar_output/saureus/plots/functional_map"
+        if args.run_dir.is_relative_to(args.results) or args.run_dir.is_relative_to(args.map_dir):
+            raise ValueError("Use a run directory separate from the discovery and map inputs")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.run_dir.name):
+        raise ValueError("Run directory basename must use letters, digits, dot, underscore or hyphen")
+    if args.command == "prepare":
+        import sys
+        if args.bakta and args.gff_dir:
+            raise ValueError("Choose --bakta or --gff-dir")
+        if not args.pyseer_python:
+            previous = args.map_dir / "annotation/annotation_summary.json"
+            candidates = [args.root / "pyseer_annotation_env/bin/python"]
+            if not args.annotation and previous.is_file():
+                recorded = json.loads(previous.read_text(encoding="utf-8")).get(
+                    "annotation_environment", {}).get("python")
+                if recorded and Path(recorded).is_absolute():
+                    candidates.insert(0, Path(recorded))
+            args.pyseer_python = next((str(p) for p in candidates if os.access(p, os.X_OK)), sys.executable)
+        for name in ("unitig_distance", "pyseer_python"):
+            value = getattr(args, name)
+            if "/" in value or "\\" in value:
+                setattr(args, name, str((args.root / value).resolve()))
+        for name in ("controls", "draws_per_endpoint", "witnesses_per_case", "threads", "distance_memory_mb"):
+            if getattr(args, name) < 1:
+                raise ValueError(f"--{name.replace('_', '-')} must be positive")
+        if min(args.case_limit, args.nearby_bp) < 0:
+            raise ValueError("Case limit and annotation distance must be nonnegative")
+        for name in ("frequency_caliper", "gene_frequency_caliper", "lineage_caliper", "connected_caliper"):
+            value = getattr(args, name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"--{name.replace('_', '-')} must be finite and positive")
+        for name in ("distance_ratio", "opportunity_ratio", "publication_ratio"):
+            value = getattr(args, name)
+            if not math.isfinite(value) or value <= 1:
+                raise ValueError(f"--{name.replace('_', '-')} must be finite and greater than one")
+    if args.command == "rank-candidates" and args.limit < 1:
+        raise ValueError("Shortlist limit must be positive")
+    if args.command == "validate-intact":
+        if any(not x.isdigit() or int(x) <= 0 for x in args.taxids):
+            raise ValueError("Use positive numeric taxids")
+        if not (args.accessions or args.uniprot_proteome):
+            raise ValueError("Supply --uniprot-proteome and/or --accessions")
+
+
+def templates(args):
+    folder = args.run_dir / "input_templates"
+    folder.mkdir(parents=True, exist_ok=True)
+    schemas = {
+        "regulatory_evidence.tsv": REG_FIELDS,
+        "regulatory_targets.tsv": ("unitig", "gene", "reference", "contig", "variant_position", "citation"),
+        "gene_context.tsv": ("gene", "publication_count"),
+        "accessions.tsv": ("gene", "accession", "provenance"),
+        "intact_mutations.tsv": MUTATION_FIELDS,
+        "housekeeping.tsv": ("gene", "function", "compartment", "citation"),
+    }
+    for filename, fields in schemas.items():
+        path = folder / filename
+        if not path.exists():
+            write_table(path, fields, ())
+    print(folder)
+
+
+def preflight(args):
+    work, fasta, unitigs, panaroo, gene_data = prepare_inputs(args)
+    paths = (args.results / "associations.tsv.gz", args.results / "unitigs.tsv.gz",
+             args.map_dir / "gene_pair_support.tsv.gz", work, fasta, unitigs, panaroo, gene_data, args.run_dir)
+    for path in paths[:3]:
+        if not path.is_file():
+            raise ValueError(f"Missing {path}")
+    print("\n".join(map(str, paths)))
+
+
+STAGES = {
+    "prepare": ("prepare", (), ("prepare_summary.json", "unitig_map.json", "cases.tsv",
+                "matched_sets.tsv", "matching_qc.tsv", "matching_balance.tsv", "pair_review.tsv", "pair_support.tsv",
+                "same_isolate_proteins.tsv", "unitig_sequence_support.tsv.gz", "gene_protein_hashes.tsv")),
+    "score-evidence": ("evidence", ("prepare",), ("regulatory_evidence.tsv", "source_manifest.json")),
+    "validate-intact": ("intact", ("prepare", "evidence"), ("evidence_ledger.tsv", "pair_evidence.tsv",
+                         "enrichment.tsv", "leave_top_publication_out.tsv", "source_manifest.json",
+                         "accession_crosswalk.tsv", "intact_hits.tsv")),
+    "rank-candidates": ("candidates", ("prepare", "intact"), ("shortlist.tsv", "candidate_ranking.tsv",
+                        "source_manifest.json")),
+    "export-af3": ("af3", ("prepare", "candidates"), ("bundle/af3_jobs.tsv", "bundle/manifest.json",
+                   "bundle/SHA256SUMS")),
+}
+
+
+def check_stage(root, name):
+    marker = root / name / "complete.json"
+    if not marker.is_file():
+        raise ValueError(f"Complete the {name} stage first: {marker.parent}")
+    for path, checksum in json.loads(marker.read_text(encoding="utf-8"))["outputs"].items():
+        source = marker.parent / path
+        if not source.is_file() or digest(source) != checksum:
+            raise ValueError(f"Changed or missing completed output: {source}")
+    return digest(marker)
+
+
+def stage_input_paths(args, folder):
+    if args.command == "prepare":
+        summary = folder / "prepare_summary.json"
+        return [Path(source["path"]) for source in json.loads(summary.read_text(encoding="utf-8"))["sources"]]
+    return [value for field, value in vars(args).items() if field not in {"root", "run_dir"}
+            and isinstance(value, Path)]
+
+
+def stage_input_digests(args, folder):
+    return {str(path): digest(path) for path in sorted(set(stage_input_paths(args, folder)))}
+
+
+def run_stage(args):
+    run = args.run_dir
+    name, dependencies, outputs = STAGES[args.command]
+    folder = run / name
+    folder.mkdir(parents=True, exist_ok=True)
+    arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()}
+    marker = folder / "complete.json"
+    with closing(sqlite3.connect(folder / ".stage.lock.sqlite", timeout=0)) as db:
+        try:
+            db.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as error:
+            raise ValueError(f"Another process is running {name}: {folder}") from error
+        parents = {dep: check_stage(run, dep) for dep in dependencies}
+        if marker.is_file():
+            existing = json.loads(marker.read_text(encoding="utf-8"))
+            if (existing["arguments"] != arguments or existing["dependencies"] != parents
+                    or existing["inputs"] != stage_input_digests(args, folder)):
+                raise ValueError(f"Stage {name} is frozen with different inputs; use a new --run-dir")
+            check_stage(run, name)
+            print(f"Reusing verified completed stage: {folder}")
+            return
+        if args.command == "prepare":
+            with threadpool_limits(limits=1):
+                prepare(args, folder)
+        elif args.command == "score-evidence":
+            score_evidence(args, run, folder)
+        elif args.command == "validate-intact":
+            if not validate_intact(args, run, folder):
+                return
+        elif args.command == "rank-candidates":
+            if not rank_candidates(args, run, folder):
+                return
+        elif args.command == "export-af3":
+            export_af3(args, run, folder)
+            archive = run.name + ".af3-input.tar.gz"
+            outputs = (*outputs, archive, archive + ".sha256")
+        save_json(marker, dict(arguments=arguments, dependencies=parents,
+                               inputs=stage_input_digests(args, folder), outputs={path: digest(folder / path) for path in outputs}))
+        print(f"Completed {name}: {folder}")
+
+
+def main(argv=None):
+    cli = parser()
+    args = cli.parse_args(argv)
+    try:
+        resolve_paths(args)
+        if args.command == "preflight":
+            preflight(args)
+        elif args.command == "templates":
+            templates(args)
+        else:
+            run_stage(args)
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.CalledProcessError) as error:
+        cli.exit(2, f"Validation failed: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

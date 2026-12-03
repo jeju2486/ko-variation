@@ -1,5 +1,8 @@
 # Manuscript reproducibility and development
 
+For the paper's matched S. aureus evidence benchmark and transferable complex
+prediction inputs, see [S. aureus biological validation](saureus_validation.md).
+
 These tools are optional and are not imported by a normal KOVAR run. Keep outputs
 outside the checkout, retaining identities, sample selections, checkpoints,
 comparison tables and figure source data. Numerical and candidate universes must
