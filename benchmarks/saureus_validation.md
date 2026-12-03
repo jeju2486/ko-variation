@@ -104,6 +104,24 @@ panel and accession coverage counts, including complete matched sets. **intact/i
 and **intact/intact_review_template.tsv** list records for review. This preview uses just the
 matched pairs and precedes the reviewed regulatory input.
 
+Run the same PubMed-indexed Europe PMC search for every matched case and control when
+curated database evidence is sparse.
+
+~~~bash
+kv search-literature
+~~~
+
+It searches the species name and the public gene names, aliases or UniProt accessions
+for both endpoints. **literature/pair_search.tsv** records the exact query, completion
+status and hit count. **literature/candidate_papers.tsv** lists citations for blinded
+review. Copy that table before entering decisions. Count only a paper's pair-specific
+experiment after checking the underlying assay. A search hit is a candidate for review.
+The command caches public query results and prints **literature/search_summary.json**.
+For pairs with missing or indistinguishable names, fill the **literature_aliases.tsv**
+template with reviewed aliases and provenance, then rerun with **--aliases**.
+Searches above **--max-hits** are marked truncated and should be resolved before
+interpreting absence of evidence.
+
 Keep the downloaded snapshots and the reviewed tables in the project data directory.
 The **templates** command creates TSV headers in **$run/input_templates**. Fill copies of them.
 

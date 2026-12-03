@@ -192,6 +192,29 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     assert len(coverage) == 2 and all("arm" not in row and "set_id" not in row for row in coverage)
     preview = json.loads((run / "intact/preview_summary.json").read_text())
     assert preview["matched_pairs"] == 2 and preview["sets_with_all_accessions_resolved"] == 1
+    query_urls = []
+
+    def search_reply(url):
+        query_urls.append(url)
+        decoded = unquote(url)
+        assert "SRC:MED" in decoded and "Staphylococcus+aureus" in decoded
+        assert "pair_" not in decoded and "set_id" not in decoded
+        item = {"source": "MED", "pmid": "456", "title": "Synthetic test paper", "pubYear": "2025"}
+        return json.dumps(dict(hitCount=1, resultList={"result": [item]}, version="test")).encode(), {}
+
+    monkeypatch.setattr(annotation_evidence, "public_download", search_reply)
+    invoke("search-literature")
+    wanted = {r["pair_id"] for r in selected}
+    paper_rows = rows(run / "literature/candidate_papers.tsv")
+    assert {r["pair_id"] for r in paper_rows} == wanted
+    assert all("arm" not in row and "set_id" not in row and row["status"] == "" for row in paper_rows)
+    search_summary = json.loads((run / "literature/search_summary.json").read_text())
+    assert search_summary["sets_with_complete_searches"] == 1
+    assert search_summary["distinct_candidate_papers"] == 1
+    assert len(query_urls) == 2
+    invoke("search-literature")
+    assert len(query_urls) == 2
+
     invoke("score-evidence", "--regulatory-evidence", templates / "regulatory_evidence.tsv",
            "--regulatory-release", "frozen-collectf", "frozen-aureowiki")
     hits = rows(run / "intact/intact_hits.tsv")
@@ -529,3 +552,11 @@ def test_evidence_panel_uses_only_matched_pairs(tmp_path):
         [dict(pair_id="matched", gene_a="a", gene_b="b", unitig_a=1, unitig_b=2, set_id="set", arm="case")])
     pairs, _ = annotation_evidence.panel(tmp_path)
     assert set(pairs) == {"matched"}
+
+
+def test_literature_terms_use_distinct_public_aliases():
+    terms = annotation_evidence.literature_terms(["group_20; abcB; abcB~~~ABCb", "P00004", "abc A"])
+    assert terms == ["abc A", "abcB", "P00004"]
+    assert not annotation_evidence.literature_query(["common"], ["COMMON"])
+    query = annotation_evidence.literature_query(["common", "abcB"], ["COMMON", "defC"])
+    assert '"abcB"' in query and '"defC"' in query and "common" not in query.casefold()

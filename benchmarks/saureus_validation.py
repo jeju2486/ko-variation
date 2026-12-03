@@ -12,8 +12,9 @@ import subprocess
 from threadpoolctl import threadpool_limits
 from ko_variation.discovery_store import digest
 from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save_json, write_table
-from .saureus_validation_evidence import (MUTATION_FIELDS, REG_FIELDS, download_intact_sources,
-                                          score_evidence, validate_intact)
+from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIELDS, REG_FIELDS,
+                                          download_intact_sources, score_evidence, search_literature,
+                                          validate_intact)
 from .saureus_validation_af3 import export_af3, rank_candidates
 
 
@@ -78,6 +79,10 @@ def parser():
     c.add_argument("--distance-ratio", type=float, default=4)
     c.add_argument("--opportunity-ratio", type=float, default=8)
     c.add_argument("--publication-ratio", type=float, default=4)
+
+    c = stage("search-literature", "Find publications for the blinded matched panel")
+    c.add_argument("--aliases", type=Path, help="Optional reviewed gene aliases TSV")
+    c.add_argument("--max-hits", type=int, default=50, help="Maximum PubMed-indexed Europe PMC records per pair")
 
     c = stage("score-evidence", "Match reviewed regulatory evidence to the blinded panel")
     c.add_argument("--regulatory-evidence", type=Path, required=True, help="Frozen reviewed regulatory TSV")
@@ -152,6 +157,8 @@ def resolve_paths(args):
             value = getattr(args, name)
             if not math.isfinite(value) or value <= 1:
                 raise ValueError(f"--{name.replace('_', '-')} must be finite and greater than one")
+    if args.command == "search-literature" and not 1 <= args.max_hits <= 1000:
+        raise ValueError("--max-hits must be between 1 and 1000")
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
     if args.command == "validate-intact":
@@ -175,6 +182,7 @@ def templates(args):
     folder.mkdir(parents=True, exist_ok=True)
     schemas = {
         "regulatory_evidence.tsv": REG_FIELDS,
+        "literature_aliases.tsv": LITERATURE_ALIAS_COLUMNS,
         "regulatory_targets.tsv": ("unitig", "gene", "reference", "contig", "variant_position", "citation"),
         "gene_context.tsv": ("gene", "publication_count"),
         "accessions.tsv": ("gene", "accession", "provenance"),
@@ -202,6 +210,7 @@ STAGES = {
     "prepare": ("prepare", (), ("prepare_summary.json", "unitig_map.json", "cases.tsv",
                 "matched_sets.tsv", "matching_qc.tsv", "matching_balance.tsv", "pair_review.tsv", "pair_support.tsv",
                 "same_isolate_proteins.tsv", "unitig_sequence_support.tsv.gz", "gene_protein_hashes.tsv")),
+    "search-literature": ("literature", ("prepare",), ()),
     "score-evidence": ("evidence", ("prepare",), ("regulatory_evidence.tsv", "source_manifest.json")),
     "validate-intact": ("intact", ("prepare", "evidence"), ("evidence_ledger.tsv", "pair_evidence.tsv",
                          "enrichment.tsv", "leave_top_publication_out.tsv", "source_manifest.json",
@@ -288,6 +297,9 @@ def run_stage(args):
         if args.command == "prepare":
             with threadpool_limits(limits=1):
                 prepare(args, folder)
+        elif args.command == "search-literature":
+            search_literature(args, run, folder)
+            return
         elif args.command == "score-evidence":
             score_evidence(args, run, folder)
         elif args.command == "validate-intact":

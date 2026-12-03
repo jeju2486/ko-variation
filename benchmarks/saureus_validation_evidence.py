@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
@@ -102,11 +103,122 @@ def score_evidence(args, run, stage):
 UNIPROT_TSV_COLUMNS = ("Entry", "Sequence", "Organism (ID)")
 UNIPROT_API = "https://rest.uniprot.org/uniprotkb/"
 INTACT_QUERY = "https://www.ebi.ac.uk/Tools/webservices/psicquic/intact/webservices/current/search/query/"
+EUROPE_PMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+LITERATURE_ALIAS_COLUMNS = ("gene", "alias", "provenance")
 
 
 def public_download(url):
     with urlopen(url, timeout=90) as response:
         return response.read(), response.headers
+
+
+def literature_terms(values):
+    terms = {}
+    for value in values:
+        for term in re.split(r"[;|]|~~~", value):
+            term = " ".join(term.split())
+            if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ()_./-]{1,79}", term)
+                    and any(char.isalpha() for char in term)
+                    and not re.fullmatch(r"group_\d+", term, flags=re.I)):
+                terms.setdefault(term.casefold(), term)
+    return sorted(terms.values(), key=str.casefold)
+
+
+def literature_query(terms_a, terms_b):
+    if not terms_a or not terms_b:
+        return ""
+    left, right = (set(term.casefold() for term in terms) for terms in (terms_a, terms_b))
+    # A shared symbol cannot distinguish two endpoint identities in a search.
+    blocks = [" OR ".join(f'"{term}"' for term in terms if term.casefold() not in left & right)
+              for terms in (terms_a, terms_b)]
+    if not all(blocks):
+        return ""
+    return ('("Staphylococcus aureus" OR "S. aureus") AND '
+            + " AND ".join(f"({block})" for block in blocks) + " AND SRC:MED")
+
+
+def europe_pmc_snapshot(url, ceiling, snapshots, path):
+    if url not in snapshots:
+        for attempt in range(3):
+            try:
+                raw, _ = public_download(url)
+                break
+            except HTTPError as error:
+                if attempt == 2 or error.code not in {429, 500, 502, 503, 504}:
+                    raise
+                time.sleep(2 ** attempt)
+        response = json.loads(raw)
+        count = int(response["hitCount"])
+        results = response["resultList"]["result"]
+        if count < 0 or len(results) != min(count, ceiling) or any(
+                row.get("source") != "MED" or not str(row.get("pmid", "")).isdigit() for row in results):
+            raise ValueError("Europe PMC returned an incomplete or unexpected publication search response")
+        snapshots[url] = dict(retrieved_utc=datetime.now(timezone.utc).isoformat(), hit_count=count,
+                              api_version=response.get("version", ""), results=results)
+        save_json(path, snapshots)
+    return snapshots[url]
+
+
+def search_literature(args, run, stage):
+    pairs, _ = panel(run)
+    additions = defaultdict(list)
+    if args.aliases:
+        for row in table(args.aliases, LITERATURE_ALIAS_COLUMNS):
+            if not row["gene"] or not row["alias"] or not row["provenance"]:
+                raise ValueError("Provide gene, alias and provenance for each reviewed alias")
+            additions[row["gene"]].append(row["alias"])
+
+    coverage_path = run / "intact/intact_pair_coverage.tsv"
+    coverage = {}
+    if coverage_path.is_file():
+        coverage = unique(table(coverage_path, ("pair_id", "accessions_a", "accessions_b")), "pair_id")
+    snapshots_path = stage / "search_snapshot.json"
+    snapshots = json.loads(snapshots_path.read_text(encoding="utf-8")) if snapshots_path.is_file() else {}
+    searches, papers = [], []
+    for pid, pair in sorted(pairs.items()):
+        terms = []
+        entry = coverage.get(pid, {})
+        for side in ("a", "b"):
+            gene = pair[f"gene_{side}"]
+            accessions = entry.get(f"accessions_{side}", "") if entry.get(f"gene_{side}") == gene else ""
+            terms.append(literature_terms([gene, pair.get(f"label_{side}", ""), accessions, *additions[gene]]))
+        query = literature_query(*terms)
+        search = dict(pair_id=pid, gene_a=pair["gene_a"], gene_b=pair["gene_b"],
+                      terms_a="|".join(terms[0]), terms_b="|".join(terms[1]), query=query,
+                      status="missing_distinguishing_terms", hit_count="", papers_queued=0,
+                      retrieved_utc="")
+        if query:
+            url = EUROPE_PMC_SEARCH + "?" + urlencode(dict(query=query, format="json",
+                                                           resultType="lite", pageSize=args.max_hits))
+            result = europe_pmc_snapshot(url, args.max_hits, snapshots, snapshots_path)
+            count = result["hit_count"]
+            records = {str(row["pmid"]): row for row in result["results"]}
+            search.update(status="truncated" if count > args.max_hits else "complete",
+                          hit_count=count, papers_queued=len(records), retrieved_utc=result["retrieved_utc"])
+            papers.extend(dict(pair_id=pid, pmid=pmid, title=row.get("title", ""),
+                              journal=row.get("journalTitle", ""), year=row.get("pubYear", ""),
+                              url=f"https://europepmc.org/article/MED/{pmid}",
+                              status="", assay="", notes="")
+                          for pmid, row in records.items())
+        searches.append(search)
+    write_table(stage / "pair_search.tsv", tuple(searches[0]), searches)
+    write_table(stage / "candidate_papers.tsv", ("pair_id", "pmid", "title", "journal", "year", "url",
+                                                "status", "assay", "notes"), papers)
+    complete = {row["pair_id"] for row in searches if row["status"] == "complete"}
+    sets = defaultdict(set)
+    for pid, pair in pairs.items():
+        sets[pair["set_id"]].add(pid)
+    result = dict(matched_pairs=len(pairs), matched_sets=len(sets),
+                  complete_pair_searches=len(complete),
+                  sets_with_complete_searches=sum(ids <= complete for ids in sets.values()),
+                  pairs_with_candidate_papers=sum(row["papers_queued"] > 0 for row in searches),
+                  candidate_pair_paper_rows=len(papers),
+                  distinct_candidate_papers=len({row["pmid"] for row in papers}),
+                  truncated_pair_searches=sum(row["status"] == "truncated" for row in searches),
+                  pairs_missing_search_terms=sum(row["status"] == "missing_distinguishing_terms" for row in searches))
+    save_json(stage / "search_summary.json", result)
+    print(json.dumps(result, indent=2))
+    print(f"Blinded literature review files: {stage}")
 
 
 def write_uniprot_snapshot(path):
