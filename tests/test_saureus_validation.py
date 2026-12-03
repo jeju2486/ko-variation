@@ -38,7 +38,7 @@ def rows(path):
     return list(pool.table(path))
 
 
-def fixture(root):
+def fixture(root, *, carriage_control=False):
     results = root / "kovar_output/saureus/discovery/results"
     checkpoint = results / ".kovar_work"
     checkpoint.mkdir(parents=True)
@@ -85,14 +85,18 @@ def fixture(root):
         writer = csv.writer(stream)
         writer.writerow(["Gene", *samples])
         for i, gene in enumerate(genes):
-            writer.writerow([gene, *(f"{s}_{gene}" if patterns[i, j] else "" for j, s in enumerate(samples))])
+            carriage = carriage_control and gene == "delta"
+            writer.writerow([gene, *(f"{sample}_{gene}" if not carriage or patterns[i, j] else ""
+                                     for j, sample in enumerate(samples))])
     with (panaroo / "gene_data.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["gff_file", "clustering_id", "annotation_id", "prot_sequence", "dna_sequence"])
         for i, gene in enumerate(genes):
             for j, sample in enumerate(samples):
-                if patterns[i,j]:
-                    writer.writerow([sample, f"{sample}_{gene}", f"{sample}_{gene}", proteins[i], "ATG"+dna[i]+"TAA"])
+                if carriage_control and gene == "delta" and not patterns[i, j]:
+                    continue
+                protein, codon = (proteins[i], dna[i]) if patterns[i, j] else ("MG", "GGT")
+                writer.writerow([sample, f"{sample}_{gene}", f"{sample}_{gene}", protein, "ATG"+codon+"TAA"])
     annotation = tsv(root / "locus_to_gene.tsv", ("locus", "gene", "annotation_evidence"),
                      (dict(locus=i, gene=gene, annotation_evidence=json.dumps(
                            [dict(annotation_class="coding", hit_start=4, hit_end=6, gene_start=1, gene_end=9)]))
@@ -107,7 +111,7 @@ def stage_args(command, root, run, *extras):
 @pytest.mark.parametrize("has_manifest", [True, False])
 def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has_manifest):
     project = tmp_path / "project"
-    annotation = fixture(project)
+    annotation = fixture(project, carriage_control=not has_manifest)
     if not has_manifest:
         checkpoint = project / "kovar_output/saureus/discovery/results/.kovar_work/work.sqlite"
         with sqlite3.connect(checkpoint) as db:
@@ -139,11 +143,19 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     assert origin["kmer_length"] == ("checkpoint" if has_manifest else "original unitig filename")
     assert summary["graph_distance_verification"]["replayed_pairs"] == 1
     cases = rows(run / "prepare/cases.tsv")
-    assert len(cases) == 1 and cases[0]["class_a"] == "gene_carriage"
+    assert len(cases) == 1
+    assert cases[0]["class_a"] == cases[0]["class_b"] == "coding_allele"
+    assert summary["case_selection"] == "allele_resolved_then_sampled"
     selected = rows(run / "prepare/matched_sets.tsv")
     assert len(selected) == 2 and selected[1]["score_source"] == "saved_decision"
     control = selected[1]
     assert set([control["gene_a"], control["gene_b"]]) != {"alpha", "beta"}
+    assert all(row["class_a"] == row["class_b"] == "coding_allele" for row in selected)
+    match_qc = rows(run / "prepare/matching_qc.tsv")[0]
+    assert int(match_qc["allele_resolved"]) > 0
+    if not has_manifest:
+        assert int(match_qc["allele_resolved"]) < int(match_qc["proposed"])
+        assert json.loads((run / "prepare/unitig_map.json").read_text())["2"]["unitig_class"] == "gene_carriage"
     assert "arm" not in rows(run / "prepare/pair_review.tsv")[0]
 
     before_audit = pool.digest(run / "prepare/complete.json")
@@ -151,7 +163,7 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     audit = json.loads((run / "prepare/typing_qc.json").read_text())
     assert audit["typed_among_tried_witnesses"] == audit["typed_among_all_saved_witnesses"] == 1
     assert audit["excluded_case_reasons"] == {}
-    assert {row["reason"] for row in rows(run / "prepare/typing_qc.tsv")} == {"gene_carriage"}
+    assert {row["reason"] for row in rows(run / "prepare/typing_qc.tsv")} == {"coding_allele"}
     assert pool.digest(run / "prepare/complete.json") == before_audit
 
     templates = run / "input_templates"
@@ -379,3 +391,84 @@ def test_typing_audit_distinguishes_missing_data_from_observed_disagreement():
     assert "unitig_present_outside_cluster" in counts["reason"]
     assert "matching_cds_without_unitig" in counts["reason"]
     assert "missing_cds_records" in counts["reason"]
+
+
+def test_strict_witness_selection_checks_past_unresolved_and_carriage_witnesses():
+    shared = dict(u_gene="a", v_gene="b")
+    support = {("a", "b"): {(i, i+10): shared for i in range(5)}}
+    loci = {i: dict(gene="a", unitig_class="coding_allele") for i in range(5)}
+    loci.update({i+10: dict(gene="b", unitig_class=kind) for i, kind in enumerate(
+        ("unresolved", "gene_carriage", "intergenic", "gene_carriage", "coding_allele"))})
+    assert pool.select_allele_cases(support, loci, 0)[0] == {("a", "b"): (4, 14)}
+    typed, exclusions = pool.select_allele_cases(support, loci, 4)
+    assert not typed and exclusions["case_without_resolved_witness"] == 1
+
+
+def test_pilot_replacement_reuses_path_and_refuses_stale_evidence(tmp_path, monkeypatch):
+    annotation = fixture(tmp_path)
+    run = tmp_path / "pilot"
+
+    def recorded_distances(proposals, args, stage, unitigs, graph, replay):
+        return {key: (1200, 5) for key in set(proposals) | set(replay)}
+
+    monkeypatch.setattr(pool, "query_distances", recorded_distances)
+    base = stage_args("prepare", tmp_path, run, "--annotation", str(annotation),
+                      "--controls", "1", "--lineage-caliper", "5")
+    assert cli.main(base) == 0
+    marker = run / "prepare/complete.json"
+    previous = marker.read_bytes()
+    audit = text(run / "prepare/typing_qc.tsv", "old diagnostic")
+    with pytest.raises(SystemExit):
+        cli.main(base + ["--draws-per-endpoint", "10"])
+    assert cli.main(base + ["--replace-pilot", "--draws-per-endpoint", "10"]) == 0
+    current = marker.read_bytes()
+    assert previous != current and not audit.exists()
+    assert "replace_pilot" not in json.loads(current)["arguments"]
+    text(run / "evidence/regulatory_evidence.tsv", "existing evidence")
+    with pytest.raises(SystemExit):
+        cli.main(base + ["--replace-pilot", "--draws-per-endpoint", "20"])
+    assert marker.read_bytes() == current
+    assert (run / "evidence/regulatory_evidence.tsv").is_file()
+
+
+def test_case_annotation_reuses_cache_covering_old_panel(tmp_path, monkeypatch):
+    root = tmp_path
+    stage = root / "prepare"
+    folder = stage / "annotation"
+    from ko_variation.checkpoint import save_cache, stage_identity
+    source = text(stage / "pairs_to_map.tsv", "u\tv\n0\t1\n2\t3\n")
+    fasta, unitigs, panaroo = [text(root / name, "input") for name in ("samples.fa", "unitigs", "panaroo.csv")]
+    bakta = root / "bakta"
+    bakta.mkdir()
+    items = {"locus_to_gene.tsv": "locus\tgene\tannotation_evidence\n",
+             "annotation_status.tsv": "locus\tstatus\n0\tRESOLVED\n1\tRESOLVED\n2\tUNMAPPED\n3\tAMBIGUOUS\n",
+             "gene_catalog.tsv": "gene\tlabel\n", "annotation_summary.json": "{}",
+             "contig_boundary_hits.tsv": "locus\n"}
+    outputs = [text(folder / name, contents) for name, contents in items.items()]
+    mapper = Path(pool.annotation_inputs.__file__).resolve()
+    args = SimpleNamespace(annotation=None, nearby_bp=500, pyseer_python="python")
+    identity = stage_identity("annotation", [source, fasta, unitigs, panaroo, mapper,
+                              mapper.with_name("locus_annotation.py"), mapper.with_name("pyseer_draft.py")],
+                              dict(nearby_bp=args.nearby_bp, pyseer_python=args.pyseer_python), [bakta])
+    save_cache(folder / "annotation.cache.json", identity, outputs)
+
+    def refuse_remapping(*args):
+        raise AssertionError("Existing mapping should be reused")
+
+    monkeypatch.setattr(pool.annotation_inputs, "main", refuse_remapping)
+    mapping, coverage = pool.run_mapper(args, stage, {0, 3}, fasta, unitigs, panaroo, bakta)
+    assert mapping == folder / "locus_to_gene.tsv"
+    assert coverage == {0, 1, 2, 3}
+
+    def map_new(argv):
+        selected = Path(argv[argv.index("--selected") + 1])
+        output = Path(argv[argv.index("--out") + 1])
+        assert rows(selected) == [dict(u="4", v="4"), dict(u="5", v="5")]
+        text(output / "locus_to_gene.tsv", items["locus_to_gene.tsv"])
+        return 0
+
+    monkeypatch.setattr(pool.annotation_inputs, "main", map_new)
+    extra, coverage = pool.run_mapper(args, stage, {4, 5}, fasta, unitigs, panaroo, bakta, controls=True)
+    assert extra == stage / "annotation_controls/locus_to_gene.tsv"
+    assert coverage == {4, 5}
+    assert source.read_text() == "u\tv\n0\t1\n2\t3\n"

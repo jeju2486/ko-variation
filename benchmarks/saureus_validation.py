@@ -57,10 +57,13 @@ def parser():
                    help="PAN-GWES executable or path")
     c.add_argument("--pyseer-python", default=os.environ.get("PYSEER_PYTHON"), help="Pyseer Python executable")
     c.add_argument("--controls", type=int, default=3)
-    c.add_argument("--draws-per-endpoint", type=int, default=16)
-    c.add_argument("--witnesses-per-case", type=int, default=4,
-                   help="Maximum original map witnesses tried per gene pair by unitig ID")
-    c.add_argument("--case-limit", type=int, default=0, help="Seeded case sample size for a pilot. Zero uses all.")
+    c.add_argument("--draws-per-endpoint", type=int, default=64)
+    c.add_argument("--witnesses-per-case", type=int, default=0,
+                   help="Limit saved witnesses examined by unitig ID. Zero examines all.")
+    c.add_argument("--case-limit", type=int, default=0,
+                   help="Seeded sample size among eligible allele-resolved gene pairs. Zero uses all.")
+    c.add_argument("--replace-pilot", action="store_true",
+                   help="Replace an existing prepared pilot in place before dependent stages have started.")
     c.add_argument("--seed", type=int, default=42)
     c.add_argument("--nearby-bp", type=int, default=500)
     c.add_argument("--threads", type=int, default=4)
@@ -130,11 +133,12 @@ def resolve_paths(args):
             value = getattr(args, name)
             if "/" in value or "\\" in value:
                 setattr(args, name, str((args.root / value).resolve()))
-        for name in ("controls", "draws_per_endpoint", "witnesses_per_case", "threads", "distance_memory_mb"):
+        for name in ("controls", "draws_per_endpoint", "threads", "distance_memory_mb"):
             if getattr(args, name) < 1:
                 raise ValueError(f"--{name.replace('_', '-')} must be positive")
-        if min(args.case_limit, args.nearby_bp) < 0 or (args.distal_bp is not None and args.distal_bp < 0):
-            raise ValueError("Case limit and distance thresholds must be nonnegative")
+        if min(args.case_limit, args.witnesses_per_case, args.nearby_bp) < 0 or (
+                args.distal_bp is not None and args.distal_bp < 0):
+            raise ValueError("Case and witness limits and distance thresholds must be nonnegative")
         if args.kmer_length is not None and args.kmer_length <= 0:
             raise ValueError("--kmer-length must be positive")
         for name in ("frequency_caliper", "gene_frequency_caliper", "lineage_caliper", "connected_caliper"):
@@ -208,6 +212,12 @@ def check_stage(root, name):
     return digest(marker)
 
 
+def allele_pilot_prepared(run):
+    summary = run / "prepare/prepare_summary.json"
+    return (summary.is_file() and json.loads(summary.read_text(encoding="utf-8")).get("case_selection")
+            == "allele_resolved_then_sampled")
+
+
 def stage_input_paths(args, folder):
     if args.command == "prepare":
         summary = folder / "prepare_summary.json"
@@ -225,7 +235,8 @@ def run_stage(args):
     name, dependencies, outputs = STAGES[args.command]
     folder = run / name
     folder.mkdir(parents=True, exist_ok=True)
-    arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()}
+    arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
+                 if field != "replace_pilot"}
     marker = folder / "complete.json"
     with closing(sqlite3.connect(folder / ".stage.lock.sqlite", timeout=0)) as db:
         try:
@@ -233,14 +244,28 @@ def run_stage(args):
         except sqlite3.OperationalError as error:
             raise ValueError(f"Another process is running {name}: {folder}") from error
         parents = {dep: check_stage(run, dep) for dep in dependencies}
+        if "prepare" in dependencies and not allele_pilot_prepared(run):
+            raise ValueError("Run prepare --replace-pilot to build the strict allele-resolved panel first")
         if marker.is_file():
             existing = json.loads(marker.read_text(encoding="utf-8"))
-            if (existing["arguments"] != arguments or existing["dependencies"] != parents
-                    or existing["inputs"] != stage_input_digests(args, folder)):
-                raise ValueError(f"Stage {name} is frozen with different inputs; use a new --run-dir")
-            check_stage(run, name)
-            print(f"Reusing verified completed stage: {folder}")
-            return
+            if ((name != "prepare" or allele_pilot_prepared(run))
+                    and existing["arguments"] == arguments and existing["dependencies"] == parents
+                    and existing["inputs"] == stage_input_digests(args, folder)):
+                check_stage(run, name)
+                print(f"Reusing verified completed stage: {folder}")
+                return
+            if name != "prepare" or not args.replace_pilot:
+                hint = "use --replace-pilot before evidence review, or choose a new run directory" if name == "prepare" else (
+                    "use a new run directory")
+                raise ValueError(f"Stage {name} is frozen with different inputs; {hint}")
+            downstream = [run / stage for stage, prerequisites, _ in STAGES.values() if prerequisites]
+            if started := [p.name for p in downstream if p.exists() and any(p.iterdir())]:
+                raise ValueError("Dependent stages already have outputs. Use a separate run directory: "
+                                 + ", ".join(started))
+            print(f"Replacing the prepared panel in {folder} with the allele-resolved pilot", flush=True)
+            marker.unlink()
+            for filename in ("typing_qc.json", "typing_qc.tsv"):
+                (folder / filename).unlink(missing_ok=True)
         if args.command == "prepare":
             with threadpool_limits(limits=1):
                 prepare(args, folder)

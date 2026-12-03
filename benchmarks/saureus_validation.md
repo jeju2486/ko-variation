@@ -19,6 +19,11 @@ kv templates
 kv prepare --case-limit 100
 ~~~
 
+For a pilot prepared before the strict allele rule, use **kv prepare --case-limit 100 --replace-pilot**
+with the same run directory. This refreshes the existing panel and invalidates its old typing
+audit. A completed annotation cache can be reused. If a dependent stage already has results,
+the existing panel is frozen and a separate directory is required for a new benchmark.
+
 The default discovery directory is
 **kovar_output/saureus/discovery/results** and the default functional map is
 **kovar_output/saureus/plots/functional_map**. Preparation checks that the map support agrees
@@ -35,14 +40,21 @@ Use **--work** for a copied discovery checkpoint, **--graph-paths** for a differ
 **--pyseer-python** for the existing annotation environment, or **--gene-data** for a relocated
 Panaroo sequence table. Use **--bakta** or **--gff-dir** if annotation inputs are elsewhere.
 A supplied **--annotation** must cover the case and proposed control loci.
-The functional map's case-only annotation will usually leave too few controls mappable.
+With automatic annotation, the workflow reuses verified coverage from **prepare/annotation**
+and maps additional control loci under **prepare/annotation_controls**.
 
 Draft mapping discards BWA hits that extend past the end of a contig. A unitig whose hits
 all cross a boundary remains eligible to map in later references. Rejected intervals
 and their contig lengths are listed in **prepare/annotation/contig_boundary_hits.tsv**.
 
-Preparation draws potential controls sharing either case endpoint from frequency-compatible
-unitigs in the eligible discovery pool. It checks the run's joint-cell rule, reconciles both ends
+Preparation first checks the saved witnesses for every KOVAR gene pair. A case enters
+the eligible pool when a witness reproduces both map assignments and resolves both endpoints
+as coding alleles. The first eligible witness in unitig-ID order represents that pair.
+**--case-limit** then draws a seeded sample from the eligible cases.
+
+Preparation draws up to 64 potential controls per case endpoint by default from frequency-compatible
+unitigs in the eligible discovery pool. The same coding-allele rule applies to both control
+endpoints. The workflow checks the run's joint-cell rule, reconciles both ends
 with the same annotation workflow, and uses the original graph-distance rule. Previously queried
 controls use their certified decision. For a new pair, preparation uses KOVAR's score test
 and records the result. If the optional decision cache is corrupt, matching restarts with
@@ -56,10 +68,11 @@ Avoid using the outcome evidence ledger to build these counts.
 
 Use **prepare/matching_qc.tsv**, **prepare/matching_balance.tsv** and
 **prepare/prepare_summary.json** to choose a run size
-and proposal budget before scoring any evidence. The pilot subsamples cases by seed.
-Omit **--case-limit** in a new run directory for the full map. If few cases match, increase
-**--draws-per-endpoint** or **--witnesses-per-case** in a new run before reviewing evidence.
-The primary population is the set of typed and comparable matched pairs.
+and proposal budget before scoring any evidence. The **allele_resolved** column counts
+control proposals that pass allele eligibility and gene-pair checks before the matching
+calipers. Omit **--case-limit** to use every eligible case. If comparable controls are scarce,
+increase **--draws-per-endpoint** before evidence review. The primary population is the set
+of comparable matched pairs with resolved coding alleles.
 Use **prepare/pair_review.tsv** for blinded work.
 
 If few cases have a typed witness, run **kv audit-typing** in the completed pilot directory.
@@ -72,10 +85,9 @@ reasons. The audit uses the frozen inputs and takes no part in matching or evide
 Coding overlap alone is an unresolved call. For gene carriage, the unitig must follow Panaroo
 gene presence. For a coding allele, the exact unitig sequence must distinguish carrier states
 within an unambiguous CDS. The absence of an independent target assignment leaves a nearby
-intergenic hit labelled **intergenic_proximity** in the audit. To include intergenic variants in
-the enrichment test, supply **--regulatory-targets** with a target cluster, reference, contig,
-mapped variant coordinate and citation supporting the assignment independently of the
-relationship under review.
+intergenic hit labelled **intergenic_proximity** in the audit. For later intergenic analyses,
+**--regulatory-targets** records a target cluster, reference, contig, variant coordinate and a
+citation supporting the assignment independently of the relationship under review.
 
 ## Score the evidence and run IntAct validation
 

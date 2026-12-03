@@ -18,7 +18,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ko_variation import discovery_nulls
+from ko_variation import annotation_inputs, discovery_nulls
+from ko_variation.checkpoint import cache_matches, stage_identity
 from ko_variation.discovery_store import digest, get_meta, localize_graph_paths, open_patterns
 from ko_variation.glmm import KinshipEigensystem, fit_null_glmm, score_predictor
 from threadpoolctl import threadpool_limits
@@ -336,21 +337,21 @@ def proposals(case_keys, patterns, discovered, minimum, rng, draws, frequency):
             end = counts.searchsorted(count+width, side="right")
             if end == start:
                 continue
-            for _ in range(draws * 6):
-                other = int(ordered[rng.randrange(start, end)])
+            drawn = 0
+            for offset in rng.sample(range(start, end), min(end-start, draws * 6)):
+                other = int(ordered[offset])
                 candidate = pair_key(anchor, other)
-                if candidate not in discovered and patterns.eligible(anchor, other, minimum):
-                    pairs.add(candidate)
-                if len(pairs) >= draws * 2 or (anchor == key[0] and len(pairs) >= draws):
+                if candidate in discovered or not patterns.eligible(anchor, other, minimum):
+                    continue
+                pairs.add(candidate)
+                drawn += 1
+                if drawn >= draws:
                     break
         by_case[key] = sorted(pairs)
     return by_case
 
 
-def run_mapper(args, stage, pairs, fasta, unitigs, panaroo):
-    if args.annotation:
-        return args.annotation
-    from ko_variation.annotation_inputs import main as annotate
+def annotation_reference(args, stage, panaroo):
     from ko_variation.functional_map import recover_inputs
     bakta = args.bakta
     if args.gff_dir is None and bakta is None:
@@ -363,16 +364,84 @@ def run_mapper(args, stage, pairs, fasta, unitigs, panaroo):
             raise ValueError("Supply --bakta, --gff-dir, or a shared --annotation TSV")
         bakta = stage / "recovered_annotations"
         recover_inputs(gff, panaroo, bakta)
-    mapping = stage / "annotation"
-    source = stage / "pairs_to_map.tsv"
-    write_table(source, ("u", "v"), (dict(u=u, v=v) for u, v in sorted(pairs)), preserve_identical=True)
-    status = annotate(["--selected", str(source), "--fasta", str(fasta), "--unitigs", str(unitigs),
-                       "--panaroo", str(panaroo), "--bakta", str(bakta), "--out", str(mapping),
-                       "--nearby-bp", str(args.nearby_bp), "--pyseer-python", args.pyseer_python,
-                       "--resume"])
+    return bakta
+
+
+def existing_annotation_loci(args, source, folder, fasta, unitigs, panaroo, bakta):
+    manifest = folder / "annotation.cache.json"
+    if not manifest.is_file() or not source.is_file():
+        return set()
+    mapper = Path(annotation_inputs.__file__).resolve()
+    helpers = [mapper, mapper.with_name("locus_annotation.py"), mapper.with_name("pyseer_draft.py")]
+    outputs = [folder / name for name in ("locus_to_gene.tsv", "annotation_status.tsv",
+                 "gene_catalog.tsv", "annotation_summary.json", "contig_boundary_hits.tsv")]
+    identity = stage_identity("annotation", [source, fasta, unitigs, panaroo, *helpers],
+                              dict(nearby_bp=args.nearby_bp, pyseer_python=args.pyseer_python), [bakta])
+    if not cache_matches(manifest, identity, outputs):
+        return set()
+    return {int(row["locus"]) for row in table(outputs[1], ("locus",))}
+
+
+def run_mapper(args, stage, wanted, fasta, unitigs, panaroo, bakta, *, controls=False):
+    if args.annotation:
+        return args.annotation, wanted
+    mapping = stage / ("annotation_controls" if controls else "annotation")
+    source = stage / ("pairs_to_map_controls.tsv" if controls else "pairs_to_map.tsv")
+    cached = existing_annotation_loci(args, source, mapping, fasta, unitigs, panaroo, bakta)
+    if wanted <= cached:
+        print(f"[validation] reusing {len(cached):,} mapped locus queries from {mapping}", flush=True)
+        return mapping / "locus_to_gene.tsv", cached
+    write_table(source, ("u", "v"), (dict(u=i, v=i) for i in sorted(wanted)), preserve_identical=True)
+    status = annotation_inputs.main(["--selected", str(source), "--fasta", str(fasta), "--unitigs", str(unitigs),
+                                     "--panaroo", str(panaroo), "--bakta", str(bakta), "--out", str(mapping),
+                                     "--nearby-bp", str(args.nearby_bp), "--pyseer-python", args.pyseer_python,
+                                     "--resume"])
     if status:
         raise ValueError(f"Unitig annotation failed with exit {status}; inspect {mapping}")
-    return mapping / "locus_to_gene.tsv"
+    return mapping / "locus_to_gene.tsv", wanted
+
+
+def read_locus_annotations(mapping, wanted):
+    result = {}
+    for row in table(mapping, ("locus", "gene", "annotation_evidence")):
+        locus = int(row["locus"])
+        if locus in wanted:
+            if locus in result:
+                raise ValueError(f"Duplicate annotation for unitig {locus}")
+            result[locus] = row
+    return result
+
+
+def type_loci(wanted, annotations, patterns, unitigs, panaroo, gene_data, targets, members, proteins):
+    new_genes = {row["gene"] for row in annotations.values()} - members.keys()
+    if new_genes:
+        additions = panaroo_members(panaroo, set(patterns.samples), new_genes)
+        proteins.update(panaroo_sequences(gene_data, additions))
+        members.update(additions)
+    sequences = read_unitig_sequences(unitigs, set(annotations))
+    loci, isoforms = classify(annotations, sequences, patterns, members, proteins, targets)
+    for locus in wanted - loci.keys():
+        loci[locus] = dict(unitig=locus, gene="", unitig_class="unresolved",
+                           label="", product="", target={}, hits=[])
+    return loci, isoforms
+
+
+def select_allele_cases(support, loci, witness_limit):
+    selected, excluded = {}, Counter()
+    for genes, keys in support.items():
+        ordered = sorted(keys)
+        for key in ordered[:witness_limit or None]:
+            row = keys[key]
+            u, v = (loci[i] for i in key)
+            if (u["gene"], v["gene"]) != (row["u_gene"], row["v_gene"]):
+                excluded["map_assignment_not_reproduced"] += 1
+                continue
+            if u["unitig_class"] == v["unitig_class"] == "coding_allele":
+                selected[genes] = key
+                break
+        else:
+            excluded["case_without_resolved_witness"] += 1
+    return selected, excluded
 
 
 def read_unitig_sequences(path, wanted):
@@ -738,7 +807,7 @@ def replay_witnesses(map_rows, count):
     return {key: map_rows[key] for key in selected}
 
 
-def match_prepared_controls(all_cases, case_keys, batches, candidates, distances, cutoff, patterns, args, scorer):
+def match_prepared_controls(all_cases, candidates, screened, distances, cutoff, patterns, args, scorer):
     used, matched, match_stats, exclusions = set(), [], [], Counter()
     for g, case in all_cases.items():
         eligible = []
@@ -765,8 +834,7 @@ def match_prepared_controls(all_cases, case_keys, batches, candidates, distances
                 exclusions[f"control_rejected_{source}"] += 1
             if len(selected) >= args.controls:
                 break
-        match_stats.append(dict(pair_id=case["pair_id"], proposed=len(batches[case_keys[g]]),
-                                comparable=len(candidates[g]), distal_comparable=len(eligible),
+        match_stats.append(dict(pair_id=case["pair_id"], **screened[g], distal_comparable=len(eligible),
                                 controls_found=len(selected), retained=bool(len(selected) == args.controls)))
         if len(selected) != args.controls:
             exclusions["case_without_full_match"] += 1
@@ -814,43 +882,44 @@ def prepare(args, stage):
         replay = replay_witnesses(map_rows, 5 if has_graph_checksums else 32)
         mode = "checkpoint_graph_checksums_and_replay" if has_graph_checksums else "exported_case_distance_replay"
 
-        # Draw the case sample and control proposals before reading any evidence.
-        all_gene_cases = defaultdict(list)
+        # Map and type saved case witnesses before sampling the eligible cases.
+        all_gene_cases = defaultdict(dict)
         for key, row in map_rows.items():
-            all_gene_cases[(row["gene_a"], row["gene_b"])].append(key)
-        genes = sorted(all_gene_cases)
+            all_gene_cases[(row["gene_a"], row["gene_b"])][key] = row
+        case_loci = {locus for key in distal_discoveries for locus in key}
+        bakta = annotation_reference(args, stage, panaroo) if not args.annotation else None
+        mapping, covered_loci = run_mapper(args, stage, case_loci, fasta, unitigs, panaroo, bakta)
+        targets = unique(table(args.regulatory_targets, ("unitig", "gene", "reference", "contig",
+                                                        "variant_position", "citation")), "unitig") if args.regulatory_targets else {}
+        members, proteins = {}, {}
+        annotations = read_locus_annotations(mapping, case_loci)
+        loci, isoforms = type_loci(case_loci, annotations, patterns, unitigs, panaroo, gene_data,
+                                   targets, members, proteins)
+        eligible_cases, exclusions = select_allele_cases(all_gene_cases, loci, args.witnesses_per_case)
+        genes = sorted(eligible_cases)
         rng = random.Random(args.seed)
         rng.shuffle(genes)
         if args.case_limit:
             genes = genes[:args.case_limit]
-        # Try a fixed number of witnesses per gene pair before selecting a
-        # typed representative. All original witnesses remain in pair_support.
-        for g in genes:
-            all_gene_cases[g].sort()
-        search_keys = sorted({key for g in genes for key in all_gene_cases[g][:args.witnesses_per_case]})
-        batches = proposals(search_keys, patterns, discoveries, minimum, rng,
+        if not genes:
+            raise ValueError("No KOVAR case has a reproducible coding-allele witness at both endpoints")
+        case_keys = {g: eligible_cases[g] for g in genes}
+        print(f"[validation] {len(eligible_cases):,} allele-resolved KOVAR gene pairs; "
+              f"sampling controls for {len(genes):,} cases", flush=True)
+        batches = proposals(case_keys.values(), patterns, discoveries, minimum, rng,
                             args.draws_per_endpoint, args.frequency_caliper)
-        to_map = distal_discoveries | {key for batch in batches.values() for key in batch}
-        mapping = run_mapper(args, stage, to_map, fasta, unitigs, panaroo)
-        wanted = {i for pair in to_map for i in pair}
-        annotations = {}
-        for row in table(mapping, ("locus", "gene", "annotation_evidence")):
-            locus = int(row["locus"])
-            if locus in wanted:
-                if locus in annotations:
-                    raise ValueError(f"Duplicate annotation for unitig {locus}")
-                annotations[locus] = row
-        targets = unique(table(args.regulatory_targets, ("unitig", "gene", "reference", "contig",
-                                                        "variant_position", "citation")), "unitig") if args.regulatory_targets else {}
-        members = panaroo_members(panaroo, set(patterns.samples), {r["gene"] for r in annotations.values()})
-        proteins = panaroo_sequences(gene_data, members)
-        dna = read_unitig_sequences(unitigs, wanted)
-        loci, isoforms = classify(annotations, dna, patterns, members, proteins, targets)
-        for locus in wanted - loci.keys():
-            loci[locus] = dict(unitig=locus, gene="", unitig_class="unresolved",
-                               label="", product="", target={}, hits=[])
-        valid = TYPED_UNITIG_CLASSES
-        opportunities = Counter(r["gene"] for r in loci.values() if r["unitig_class"] in valid)
+        control_loci = {locus for pairs in batches.values() for pair in pairs for locus in pair} - case_loci
+        additional = control_loci - covered_loci
+        control_annotations = read_locus_annotations(mapping, control_loci - additional)
+        control_mapping = None
+        if additional:
+            control_mapping, _ = run_mapper(args, stage, additional, fasta, unitigs, panaroo, bakta, controls=True)
+            control_annotations.update(read_locus_annotations(control_mapping, additional))
+        if control_loci:
+            typed, _ = type_loci(control_loci, control_annotations, patterns, unitigs, panaroo, gene_data,
+                                  targets, members, proteins)
+            loci.update(typed)
+        opportunities = Counter(r["gene"] for r in loci.values() if r["unitig_class"] == "coding_allele")
         publications = {}
         if args.gene_context:
             for gene, row in unique(table(args.gene_context, ("gene", "publication_count")), "gene").items():
@@ -863,42 +932,33 @@ def prepare(args, stage):
             if loci[u]["gene"] and loci[v]["gene"]:
                 blocked.add(pair_key(loci[u]["gene"], loci[v]["gene"]))
 
-        all_cases, case_keys, candidates, exclusions = {}, {}, {}, Counter()
-        for g in genes:
-            for key in all_gene_cases[g][:args.witnesses_per_case]:
-                row = map_rows[key]
-                a, b = key
-                if (loci[a]["gene"], loci[b]["gene"]) != (row["u_gene"], row["v_gene"]):
-                    exclusions["map_assignment_not_reproduced"] += 1
-                    continue
-                if {loci[a]["unitig_class"], loci[b]["unitig_class"]} <= valid:
-                    case = profile_pair(key, loci, patterns, members, opportunities, publications,
-                                        row["distance"], row["connected"], row["probability"], "discovery")
-                    all_cases[g], case_keys[g] = case, key
-                    break
-            else:
-                exclusions["case_without_resolved_witness"] += 1
-                continue
+        all_cases, candidates, screened = {}, {}, {}
+        for g, key in case_keys.items():
+            row = map_rows[key]
+            case = profile_pair(key, loci, patterns, members, opportunities, publications,
+                                row["distance"], row["connected"], row["probability"], "discovery")
+            all_cases[g] = case
             possible = []
+            allele_resolved = 0
             for candidate in batches[key]:
                 a, b = candidate
                 ga, gb = loci[a]["gene"], loci[b]["gene"]
                 if (not ga or not gb or ga == gb or pair_key(ga, gb) in blocked
-                        or not {loci[a]["unitig_class"], loci[b]["unitig_class"]} <= valid):
+                        or loci[a]["unitig_class"] != "coding_allele" or loci[b]["unitig_class"] != "coding_allele"):
                     continue
+                allele_resolved += 1
                 control = profile_pair(candidate, loci, patterns, members, opportunities,
                                        publications, "", "", "", "")
                 diff = profile_difference(case, control, args)
                 if math.isfinite(diff):
                     possible.append((diff, candidate, control))
             candidates[g] = possible
-        if not all_cases:
-            raise ValueError("No KOVAR case has a reproducible, typed unitig witness; inspect inputs and annotation")
+            screened[g] = dict(proposed=len(batches[key]), allele_resolved=allele_resolved, comparable=len(possible))
         print(f"[validation] distance verification: {mode}; replaying {len(replay)} exported case pairs", flush=True)
         distances = query_distances((key for rows in candidates.values() for _, key, _ in rows),
                                     args, stage, unitigs, graph, replay)
         print(f"[validation] verified graph distances for {len(distances):,} queries; matching controls", flush=True)
-        matching = (all_cases, case_keys, batches, candidates, distances, cutoff, patterns, args)
+        matching = (all_cases, candidates, screened, distances, cutoff, patterns, args)
         scoring = dict(mode="saved_decisions_with_exact_scoring")
         try:
             scorer = ControlScores(patterns, database, results, alpha)
@@ -914,7 +974,7 @@ def prepare(args, stage):
     write_table(stage / "cases.tsv", PAIR_FIELDS, all_cases.values())
     write_table(stage / "matched_sets.tsv", ("set_id", "arm", *PAIR_FIELDS), matched)
     matching_balance(stage / "matching_balance.tsv", matched)
-    write_table(stage / "matching_qc.tsv", ("pair_id", "proposed", "comparable",
+    write_table(stage / "matching_qc.tsv", ("pair_id", "proposed", "allele_resolved", "comparable",
                 "distal_comparable", "controls_found", "retained"), match_stats)
     panel = {r["pair_id"]: {x: r[x] for x in REVIEW_FIELDS} for r in [*all_cases.values(), *matched]}
     write_table(stage / "pair_review.tsv", REVIEW_FIELDS, (panel[pid] for pid in sorted(panel)))
@@ -957,15 +1017,15 @@ def prepare(args, stage):
                  for value in sorted(gene_hashes[gene])))
     sources = (summary_path, associations, results / "unitigs.tsv.gz", results / "run_identity.json",
                supports, fasta, unitigs, panaroo, gene_data, mapping, *(
-                   p for p in (args.regulatory_targets, args.gene_context, map_counts) if p and p.is_file()))
+                   p for p in (args.regulatory_targets, args.gene_context, map_counts, control_mapping) if p and p.is_file()))
     save_json(stage / "prepare_summary.json", dict(
         seed=args.seed, distal_bp=cutoff, p_threshold=alpha, final_minimum_cell=minimum,
         samples=patterns.n, graph_distance_identity=graph,
         graph_distance_verification=dict(mode=mode, settings_sources=distance_sources,
                                          replayed_pairs=len(replay), kmer_length=graph["k"],
                                          discovery_cutoff=scanner_cutoff),
-        map_gene_pairs=len(all_gene_cases),
-        selected_case_gene_pairs=len(genes),
+        map_gene_pairs=len(all_gene_cases), eligible_allele_gene_pairs=len(eligible_cases),
+        case_selection="allele_resolved_then_sampled", selected_case_gene_pairs=len(genes),
         typed_case_gene_pairs=len(all_cases), controls_per_case=args.controls,
         control_scoring=scoring, matched_sets=len(matched)//(args.controls+1), exclusions=exclusions,
         matching=dict(frequency_caliper=args.frequency_caliper, gene_frequency_caliper=args.gene_frequency_caliper,
@@ -1034,10 +1094,16 @@ def audit_typing(run, prepare_manifest):
     grouped = defaultdict(list)
     for row in table(stage / "pair_support.tsv", ("pair_id", "u", "v", "u_gene", "v_gene")):
         grouped[pair_key(row["u_gene"], row["v_gene"])].append(row)
-    selected = sorted(grouped)
-    random.Random(summary["seed"]).shuffle(selected)
-    selected = selected[:summary["selected_case_gene_pairs"]]
-    limits = summary["matching"]["witnesses_per_case"]
+    if summary.get("case_selection") == "allele_resolved_then_sampled":
+        selected = [(row["gene_a"], row["gene_b"]) for row in
+                    table(stage / "cases.tsv", ("gene_a", "gene_b"))]
+        eligible_classes = {"coding_allele"}
+    else:
+        selected = sorted(grouped)
+        random.Random(summary["seed"]).shuffle(selected)
+        selected = selected[:summary["selected_case_gene_pairs"]]
+        eligible_classes = TYPED_UNITIG_CLASSES
+    limits = summary["matching"]["witnesses_per_case"] or math.inf
     supports = {g: sorted(grouped[g], key=lambda r: (int(r["u"]), int(r["v"]))) for g in selected}
     loci = {int(row[side]) for rows in supports.values() for row in rows for side in ("u", "v")}
     unitig_map = json.loads((stage / "unitig_map.json").read_text(encoding="utf-8"))
@@ -1057,11 +1123,11 @@ def audit_typing(run, prepare_manifest):
         for number, row in enumerate(rows, 1):
             endpoints = [details[int(row[side])] for side in ("u", "v")]
             agreeing = all(info["gene"] == row[f"{side}_gene"] for side, info in zip(("u", "v"), endpoints))
-            eligible = agreeing and all(info["unitig_class"] in TYPED_UNITIG_CLASSES for info in endpoints)
+            eligible = agreeing and all(info["unitig_class"] in eligible_classes for info in endpoints)
             if eligible:
                 eligible_ordinals.append(number)
             for side, info in zip(("u", "v"), endpoints):
-                if number <= limits and info["unitig_class"] not in TYPED_UNITIG_CLASSES:
+                if number <= limits and info["unitig_class"] not in eligible_classes:
                     case_reasons.update(info["reason"].split("|"))
                 if number <= limits and info["gene"] != row[f"{side}_gene"]:
                     case_reasons.add("map_gene_mismatch")
