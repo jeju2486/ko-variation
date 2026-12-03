@@ -16,6 +16,7 @@ import pytest
 from benchmarks import saureus_validation as cli
 from benchmarks import saureus_validation_pool as pool
 from benchmarks import saureus_validation_evidence as annotation_evidence
+from benchmarks import saureus_validation_mrsa252 as mrsa252
 from benchmarks.saureus_validation_af3 import SEARCH_FIELDS
 from benchmarks.saureus_validation_evidence import MUTATION_FIELDS, exact_mutation_evidence, matched_analysis
 
@@ -316,6 +317,48 @@ def test_protein_database_screen_includes_unmatched_cases_without_using_them_for
     assert coverage["all_cases"]["supported"] == "2" and coverage["matched_cases"]["supported"] == "1"
     final = json.loads((stage / "complete.json").read_text())
     assert final["outputs"]["pdb_hits.tsv"] == pool.digest(stage / "pdb_hits.tsv")
+
+
+def test_mrsa252_gene_names_require_unique_locus_and_study_coverage(tmp_path, monkeypatch):
+    run = tmp_path / "database"
+    prepared = run / "prepare"
+    prepared.mkdir(parents=True)
+    panaroo = text(tmp_path / "gene_presence_absence_roary.csv", "Gene,Non-unique Gene name\n"
+                   "alpha,ABCA\nbeta,betold\ngroup_1,group_1\ndelta,duplicate\nother,duplicate\n")
+    fields = ("pair_id", "gene_a", "gene_b", "unitig_a", "unitig_b")
+    case = dict(zip(fields, ("case", "alpha", "beta", 0, 1)))
+    control = dict(zip(fields, ("control", "alpha", "group_1", 0, 2)))
+    unmatched = dict(zip(fields, ("unmatched", "alpha", "delta", 0, 3)))
+    cases = tsv(prepared / "cases.tsv", fields, (case, unmatched))
+    matched = tsv(prepared / "matched_sets.tsv", ("set_id", "arm", *fields), (
+        dict(set_id="case", arm="case", **case), dict(set_id="case", arm="control", **control)))
+    loci = text(prepared / "unitig_map.json", "{}")
+    hashes = text(prepared / "gene_protein_hashes.tsv", "gene\tprotein_sha256\ngroup_1\thash3\n")
+    summary = prepared / "prepare_summary.json"
+    pool.save_json(summary, dict(case_selection="allele_resolved_then_sampled",
+                                sources=[dict(path=str(panaroo), sha256=pool.digest(panaroo))]))
+    pool.save_json(prepared / "complete.json", dict(outputs={p.name: pool.digest(p)
+                   for p in (cases, matched, loci, hashes, summary)}))
+    sources = run / "evidence_sources/mrsa252"
+    manifest = text(sources / "source_manifest.json", "{}")
+    text(sources / "reference_loci.tsv", "locus_tag\tgene_symbols\tprotein_sha256\n"
+         "NEW1\tabca\thash1\nNEW2\tbeta|betold\thash2\nNEW4\tduplicate\thash4\n")
+    study = {f"YP_{i}.1": f"hash{i}" for i in range(1, 5)}
+    monkeypatch.setattr(cli, "mrsa252_sources", lambda _: manifest)
+    monkeypatch.setattr(mrsa252, "published_pairs", lambda _: (set(study), {"YP_1.1"}, {("YP_1.1", "YP_2.1")}))
+    monkeypatch.setattr(mrsa252, "study_proteins", lambda *_: study)
+    assert cli.main(stage_args("validate-mrsa252", tmp_path, run)) == 0
+    stage = run / "mrsa252"
+    mapping = {row["gene"]: row for row in rows(stage / "gene_name_crosswalk.tsv")}
+    assert mapping["alpha"]["mapping_method"] == mapping["beta"]["mapping_method"] == "unique_gene_name"
+    assert mapping["group_1"]["mapping_method"] == "exact_protein_fallback"
+    assert mapping["delta"]["status"] == "ambiguous_name"
+    pair_coverage = {row["pair_id"]: row for row in rows(stage / "pair_coverage.tsv")}
+    assert pair_coverage["case"]["reported_co_complex"] == "1"
+    assert pair_coverage["control"]["study_eligible"] == "1"
+    assert pair_coverage["unmatched"]["study_eligible"] == "0"
+    result = rows(stage / "enrichment.tsv")[0]
+    assert (result["supported_cases"], result["supported_controls"], result["informative_sets"]) == ("1", "0", "1")
 
 
 def test_synonymous_unitig_cannot_get_protein_specific_evidence(tmp_path):

@@ -15,6 +15,7 @@ from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save
 from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIELDS, REG_FIELDS,
                                           download_intact_sources, download_pdb_source, score_evidence,
                                           search_literature, validate_intact)
+from .saureus_validation_mrsa252 import mrsa252_sources, original_panaroo, validate_mrsa252
 from .saureus_validation_af3 import export_af3, rank_candidates
 
 
@@ -107,6 +108,9 @@ def parser():
     c.add_argument("--pdb-review", type=Path, help="Completed review of experimental PDB assemblies")
     c.add_argument("--taxids", nargs="+",
                    help="Accepted S. aureus NCBI taxids, including any verified strain taxids")
+
+    c = stage("validate-mrsa252", "Match annotated gene names to the published MRSA252 co-complex screen")
+    c.add_argument("--panaroo", type=Path, help="Relocated Panaroo table used for the prepared panel")
 
     c = stage("rank-candidates", "Generate a search queue and freeze reviewed unknown pairs")
     c.add_argument("--housekeeping", type=Path, required=True, help="Reviewed housekeeping cluster list")
@@ -228,6 +232,8 @@ STAGES = {
                          "enrichment.tsv", "leave_top_publication_out.tsv", "source_manifest.json",
                          "accession_crosswalk.tsv", "intact_hits.tsv", "intact_pair_coverage.tsv",
                          "preview_summary.json", "evidence_coverage.tsv")),
+    "validate-mrsa252": ("mrsa252", ("prepare",), ("gene_name_crosswalk.tsv", "pair_coverage.tsv",
+                         "coverage_summary.json", "enrichment.tsv")),
     "rank-candidates": ("candidates", ("prepare", "intact"), ("shortlist.tsv", "candidate_ranking.tsv",
                         "source_manifest.json")),
     "export-af3": ("af3", ("prepare", "candidates"), ("bundle/af3_jobs.tsv", "bundle/manifest.json",
@@ -287,6 +293,10 @@ def run_stage(args):
         if args.command == "validate-intact" and args.pdb:
             print("[validation] preparing frozen public PDBe SIFTS snapshot", flush=True)
             args.pdb_sifts = download_pdb_source(run / "evidence_sources")
+        if args.command == "validate-mrsa252":
+            args.panaroo = original_panaroo(run, args.panaroo)
+            print("[validation] preparing frozen MRSA252 study and reference metadata", flush=True)
+            args.mrsa252_manifest = mrsa252_sources(run / "evidence_sources/mrsa252")
         arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
                      if field != "replace_pilot"}
         if marker.is_file():
@@ -326,6 +336,8 @@ def run_stage(args):
                 return
             if args.pdb_sifts:
                 outputs = (*outputs, "pdb_hits.tsv")
+        elif args.command == "validate-mrsa252":
+            validate_mrsa252(run, folder, args.panaroo, args.mrsa252_manifest)
         elif args.command == "rank-candidates":
             if not rank_candidates(args, run, folder):
                 return

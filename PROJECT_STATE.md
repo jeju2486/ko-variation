@@ -14,6 +14,8 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   frozen IntAct/IMEx and PDBe SIFTS data. Assay and assembly review precedes
   enrichment on matched sets with complete identifier coverage. Full-cohort
   yield is pending.
+  The MRSA252 supplement is assessed separately at gene-pair level using
+  unique annotated names, with exact-protein fallback and study bait coverage.
 
 - Development v0.9.5 adds bounded tiled admission for tree-backed PC
   hierarchy search, cached batched tree scores with early rejection, and

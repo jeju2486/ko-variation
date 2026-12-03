@@ -64,6 +64,34 @@ reconciled sequence states via **--intact-mutations**. Both claims are tracked i
 ledger. **evidence_sources** contains checksummed UniProt, IntAct and PDBe SIFTS snapshots.
 Use **--pdb-sifts** instead of **--pdb** if you already have a frozen SIFTS chain-mapping TSV.
 
+## Run the MRSA252 gene-pair comparison
+
+Use the same prepared run directory. Install `xlrd` into the runner's Python environment if
+it is missing. The runner uses the original Panaroo table recorded by prepare. Supply
+**--panaroo** if that file has moved.
+
+~~~bash
+kv validate-mrsa252
+~~~
+
+The command saves the original [bait–prey workbook](https://ndownloader.figshare.com/files/4356823)
+and checksummed name and protein-hash tables derived from NCBI RefSeq under
+**evidence_sources/mrsa252**. Transfer the snapshot folder for an offline retry. The archived
+study protein must match one translation in the MRSA252 reference to inherit that locus's
+names. The study catalogue and bait flags define coverage before
+the comparison looks at the reported bait–prey records.
+
+The mapping accepts gene names and reference aliases that identify one Panaroo cluster
+and one MRSA252 locus. It preserves one-to-one exact-protein matches when a usable name
+is unavailable. **mrsa252/gene_name_crosswalk.tsv** records which method mapped each
+cluster and flags conflicting assignments. Both endpoints of a pair must occur in the
+study's protein catalogue, with at least one listed bait. **mrsa252/pair_coverage.tsv**
+records eligibility and reported co-complex recovery for all selected cases and controls.
+**mrsa252/coverage_summary.json** and **mrsa252/enrichment.tsv** describe matched sets
+in which both arms have study coverage. The endpoint is reported co-complex evidence at
+the gene-pair level. A blank report for an eligible pair means no positive record in
+this study's table. The run estimates enrichment only from informative matched sets.
+
 ## Preparation options
 
 For a pilot prepared before the strict allele rule, use **kv prepare --case-limit 100 --replace-pilot**
