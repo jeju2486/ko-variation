@@ -22,7 +22,15 @@ kv prepare --case-limit 100
 The default discovery directory is
 **kovar_output/saureus/discovery/results** and the default functional map is
 **kovar_output/saureus/plots/functional_map**. Preparation checks that the map support agrees
-with the discovery table and replays up to five case distances on the resolved local graphs.
+with the discovery table. When the checkpoint records graph checksums, preparation verifies
+them and replays up to five case distances. If the graph-distance record is missing, it
+checks the checkpoint's unitig catalogue against the export, recovers the cutoff from
+the discovery summary or the functional map's **selection_counts.json**, and replays up to
+32 case distances and connected-isolate counts. This mode records the source of the distance
+settings in **prepare_summary.json**. If the cutoff is absent or the map filter disagrees with
+the discovery labels, supply the recorded **--distal-bp**. Use **--kmer-length** when the
+graph k-mer size is absent from both the metadata and the unitig filename.
+
 Use **--work** for a copied discovery checkpoint, **--graph-paths** for a different graph list,
 **--pyseer-python** for the existing annotation environment, or **--gene-data** for a relocated
 Panaroo sequence table. Use **--bakta** or **--gff-dir** if annotation inputs are elsewhere.

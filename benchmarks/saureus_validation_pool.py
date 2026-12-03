@@ -77,7 +77,7 @@ def p_upper(row):
     return float(row.get("p_upper") or row["p_exact"])
 
 
-def map_support(path, associations, cutoff, alpha):
+def map_support(path, associations, cutoff, alpha, *, scanner_cutoff=None):
     support = {}
     for row in table(path, ("u", "v", "u_gene", "v_gene", "gene_a", "gene_b",
                             "p_upper", "min_distance")):
@@ -93,6 +93,13 @@ def map_support(path, associations, cutoff, alpha):
         key = pair_key(int(row["u"]), int(row["v"]))
         discovered.add(key)
         distance = float(row["min_distance"] or "nan")
+        classification_cutoff = cutoff if scanner_cutoff is None else scanner_cutoff
+        if row["distance_status"] == "LOCAL" and distance > classification_cutoff:
+            raise ValueError(f"Exported LOCAL distance {distance:g} bp exceeds the proposed "
+                             f"{classification_cutoff} bp cutoff. Supply the discovery run's recorded --distal-bp.")
+        if scanner_cutoff is not None and row["distance_status"] == "DISTAL" and distance <= scanner_cutoff:
+            raise ValueError(f"Exported DISTAL distance {distance:g} bp conflicts with the discovery cutoff "
+                             f"{scanner_cutoff} bp.")
         if row["distance_status"] == "DISTAL" and distance > cutoff and p_upper(row) <= alpha:
             distal.add(key)
         if key not in support:
@@ -105,7 +112,9 @@ def map_support(path, associations, cutoff, alpha):
                 or not math.isclose(probability, float(source["p_upper"]), rel_tol=1e-8)):
             raise ValueError(f"Functional-map support disagrees with discovery pair {key}")
         validated[key] = source | {"distance": distance, "connected": int(row["connected_genomes"]),
-                                   "probability": probability}
+                                   "probability": probability,
+                                   "predictor_pattern": row.get("predictor_pattern", ""),
+                                   "response_pattern": row.get("response_pattern", "")}
     if missing := support.keys() - validated.keys():
         raise ValueError(f"{len(missing)} map pairs missing from discovery, including {min(missing)}")
     if not validated:
@@ -161,6 +170,21 @@ class Patterns:
         contrast -= contrast.mean()
         contrast /= np.abs(contrast).sum() / 2
         return float(contrast @ self.covariance() @ contrast)
+
+    def verify_checkpoint_catalogue(self, database):
+        catalogue = database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='unitigs'").fetchone()
+        if not catalogue:
+            raise ValueError("Discovery work.sqlite lacks its unitig catalogue; check --work")
+        seen = 0
+        for unitig, pattern, present in database.execute("SELECT id,pattern,present FROM unitigs ORDER BY id"):
+            if (unitig != seen or unitig >= len(self.pids)
+                    or self.pids[unitig] != (-1 if pattern is None else pattern)
+                    or (pattern is not None and self.counts[unitig] != present)):
+                raise ValueError(f"Discovery work.sqlite and unitigs.tsv.gz disagree at unitig {unitig}; check --work")
+            seen += 1
+        if seen != len(self.pids):
+            raise ValueError("Discovery work.sqlite and unitigs.tsv.gz have different unitig counts; check --work")
 
     def null_backend(self, results):
         identity = json.loads((results / "run_identity.json").read_text(encoding="utf-8"))
@@ -436,6 +460,7 @@ def classify(annotation, sequences, patterns, members, proteins, targets):
 
 
 def query_distances(pairs, args, stage, unitigs, graph, provenance_pairs):
+    stage.mkdir(parents=True, exist_ok=True)
     paths = args.graph_paths or args.root / "pangwes_saureus_output/saureus/saureus_k61.paths"
     edges = args.edges or unitigs.with_suffix(".edges")
     localized = stage / "graphs.local.paths"
@@ -604,6 +629,64 @@ def matching_balance(path, matched):
                        "standardized_difference"), rows)
 
 
+def distance_settings(database, summary, map_counts, unitigs, args):
+    saved = get_meta(database, "distance_identity")
+    graph = dict(saved or {})
+    sources = {}
+    history = summary.get("distance_threshold_history") or []
+    discovery_cutoff = graph.get("distal_bp", summary.get("distal_bp"))
+    if discovery_cutoff is None and history:
+        discovery_cutoff = history[-1]["distal_bp"]
+        sources["discovery_cutoff"] = "run_summary distance_threshold_history"
+    elif discovery_cutoff is not None:
+        sources["discovery_cutoff"] = "checkpoint" if saved else "run_summary"
+
+    if args.distal_bp is not None:
+        if discovery_cutoff is not None and int(discovery_cutoff) != args.distal_bp:
+            raise ValueError("Supplied --distal-bp disagrees with the discovery cutoff")
+        discovery_cutoff = args.distal_bp
+        sources.setdefault("discovery_cutoff", "--distal-bp")
+
+    map_cutoff = None
+    if map_counts.is_file():
+        selection = json.loads(map_counts.read_text(encoding="utf-8"))
+        if match := re.search(r"min_distance > (\d+) bp", selection.get("distance_rule", "")):
+            map_cutoff = int(match[1])
+            sources["map_cutoff"] = "functional map selection_counts.json"
+    cutoffs = [int(value) for value in (discovery_cutoff, map_cutoff) if value is not None]
+    if not cutoffs:
+        raise ValueError("No recorded distal cutoff in the discovery or functional-map metadata. "
+                         "Supply the discovery run's recorded --distal-bp.")
+
+    k = graph.get("k", summary.get("kmer_length"))
+    if args.kmer_length is not None and k is not None and int(k) != args.kmer_length:
+        raise ValueError("Supplied --kmer-length disagrees with the discovery setting")
+    if k is not None:
+        sources["kmer_length"] = "checkpoint" if "k" in graph else "run_summary"
+    elif args.kmer_length is not None:
+        k, sources["kmer_length"] = args.kmer_length, "--kmer-length"
+    elif match := re.search(r"_k(\d+)(?:[._-]|$)", unitigs.name):
+        k, sources["kmer_length"] = int(match[1]), "original unitig filename"
+    if k is None or int(k) <= 0:
+        raise ValueError("Supply the discovery run's --kmer-length")
+    graph["k"] = int(k)
+    if graph.get("unitigs") and digest(unitigs) != graph["unitigs"]:
+        raise ValueError("Original unitig sequence checksum differs from discovery")
+    if min(cutoffs) < 0:
+        raise ValueError("Distance metadata contains a negative cutoff")
+    scanner_cutoff = int(discovery_cutoff) if discovery_cutoff is not None else None
+    return graph, max(cutoffs), sources, scanner_cutoff, bool(saved and graph.get("path_graphs"))
+
+
+def replay_witnesses(map_rows, count):
+    keys = sorted(map_rows, key=lambda key: (map_rows[key]["distance"], key))
+    size = min(count, len(keys))
+    if size == 1:
+        return {keys[0]: map_rows[keys[0]]}
+    selected = [keys[i * (len(keys) - 1) // (size - 1)] for i in range(size)]
+    return {key: map_rows[key] for key in selected}
+
+
 def prepare(args, stage):
     work, fasta, unitigs, panaroo, gene_data = prepare_inputs(args)
     results = args.results
@@ -615,18 +698,11 @@ def prepare(args, stage):
     minimum = int(summary["final_min_cell_count"])
     db_path = (work / "work.sqlite").resolve()
     with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as database:
-        graph = get_meta(database, "distance_identity")
-        if not graph:
-            raise ValueError("Discovery checkpoint lacks a completed graph-distance identity")
-        cutoff = int(graph["distal_bp"])
         map_counts = args.map_dir / "selection_counts.json"
-        if map_counts.is_file():
-            rule = json.loads(map_counts.read_text(encoding="utf-8")).get("distance_rule", "")
-            if match := re.search(r"min_distance > (\d+) bp", rule):
-                cutoff = max(cutoff, int(match[1]))
-        if digest(unitigs) != graph["unitigs"]:
-            raise ValueError("Original unitig sequence checksum differs from discovery")
-        map_rows, discoveries, distal_discoveries = map_support(supports, associations, cutoff, alpha)
+        graph, cutoff, distance_sources, scanner_cutoff, has_graph_checksums = distance_settings(
+            database, summary, map_counts, unitigs, args)
+        map_rows, discoveries, distal_discoveries = map_support(
+            supports, associations, cutoff, alpha, scanner_cutoff=scanner_cutoff)
         patterns = Patterns(work, results)
         if summary["samples"] != patterns.n or summary["unique_patterns"] != len(patterns.packed):
             raise ValueError("Discovery summary and checkpoint describe different cohorts")
@@ -634,8 +710,17 @@ def prepare(args, stage):
             if filename in {"patterns.bin", "K.npy", "K_values.npy", "K_vectors.npy", "tree.npz"}:
                 if digest(work / filename) != checksum:
                     raise ValueError(f"Discovery checkpoint product differs from its manifest: {filename}")
-        if any(not patterns.eligible(a, b, minimum) for a, b in map_rows):
-            raise ValueError("Functional map contains a pair outside discovery eligibility")
+        for (a, b), row in map_rows.items():
+            if not 0 <= a < b < len(patterns.pids) or not patterns.eligible(a, b, minimum):
+                raise ValueError(f"Functional-map pair {(a, b)} lies outside discovery eligibility")
+            if row["predictor_pattern"] and row["response_pattern"]:
+                key = (int(row["predictor_pattern"]), int(row["response_pattern"]))
+                if pair_key(int(patterns.pids[a]), int(patterns.pids[b])) != key:
+                    raise ValueError(f"Functional-map pair {(a, b)} disagrees with discovery pattern IDs")
+        if not has_graph_checksums:
+            patterns.verify_checkpoint_catalogue(database)
+        replay = replay_witnesses(map_rows, 5 if has_graph_checksums else 32)
+        mode = "checkpoint_graph_checksums_and_replay" if has_graph_checksums else "exported_case_distance_replay"
 
         # Draw the case sample and control proposals before reading any evidence.
         all_gene_cases = defaultdict(list)
@@ -717,9 +802,9 @@ def prepare(args, stage):
             candidates[g] = possible
         if not all_cases:
             raise ValueError("No KOVAR case has a reproducible, typed unitig witness; inspect inputs and annotation")
-        provenance_pairs = {key: map_rows[key] for key in sorted(case_keys.values())[:5]}
+        print(f"[validation] distance verification: {mode}; replaying {len(replay)} exported case pairs", flush=True)
         distances = query_distances((key for rows in candidates.values() for _, key, _ in rows),
-                                    args, stage, unitigs, graph, provenance_pairs)
+                                    args, stage, unitigs, graph, replay)
         scorer = ControlScores(patterns, database, results, alpha)
         used, matched, match_stats = set(), [], []
         for g, case in all_cases.items():
@@ -808,7 +893,11 @@ def prepare(args, stage):
                    p for p in (args.regulatory_targets, args.gene_context, map_counts) if p and p.is_file()))
     save_json(stage / "prepare_summary.json", dict(
         seed=args.seed, distal_bp=cutoff, p_threshold=alpha, final_minimum_cell=minimum,
-        samples=patterns.n, graph_distance_identity=graph, map_gene_pairs=len(all_gene_cases),
+        samples=patterns.n, graph_distance_identity=graph,
+        graph_distance_verification=dict(mode=mode, settings_sources=distance_sources,
+                                         replayed_pairs=len(replay), kmer_length=graph["k"],
+                                         discovery_cutoff=scanner_cutoff),
+        map_gene_pairs=len(all_gene_cases),
         selected_case_gene_pairs=len(genes),
         typed_case_gene_pairs=len(all_cases), controls_per_case=args.controls,
         matched_sets=len(matched)//(args.controls+1), exclusions=exclusions,

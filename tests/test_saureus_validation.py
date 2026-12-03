@@ -3,10 +3,12 @@ import csv
 import gzip
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sqlite3
 import tarfile
 
 import numpy as np
+import pytest
 
 from benchmarks import saureus_validation as cli
 from benchmarks import saureus_validation_pool as pool
@@ -60,7 +62,10 @@ def fixture(root):
                          for i, s in enumerate(samples)))
     unitigs = text(upstream / "saureus_k61.unitigs", "".join(f"{i} {seq}\n" for i, seq in enumerate(dna)))
     with sqlite3.connect(checkpoint / "work.sqlite") as db:
-        db.executescript("CREATE TABLE meta(key TEXT, value TEXT); CREATE TABLE decisions(u INT,v INT,final INT);")
+        db.executescript("CREATE TABLE meta(key TEXT, value TEXT);"
+                         "CREATE TABLE decisions(u INT,v INT,final INT);"
+                         "CREATE TABLE unitigs(id INT,pattern INT,present INT);")
+        db.executemany("INSERT INTO unitigs VALUES (?,?,?)", ((i, i, 6) for i in range(4)))
         db.execute("INSERT INTO meta VALUES (?,?)", ("distance_identity", json.dumps(
             dict(k=3, distal_bp=100, unitigs=pool.digest(unitigs)))))
         db.executemany("INSERT INTO decisions VALUES (?,?,?)",
@@ -98,17 +103,26 @@ def stage_args(command, root, run, *extras):
     return [command, "--root", str(root), "--run-dir", str(run), *extras]
 
 
-def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_manifest", [True, False])
+def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has_manifest):
     project = tmp_path / "project"
     annotation = fixture(project)
+    if not has_manifest:
+        checkpoint = project / "kovar_output/saureus/discovery/results/.kovar_work/work.sqlite"
+        with sqlite3.connect(checkpoint) as db:
+            db.execute("DELETE FROM meta WHERE key='distance_identity'")
+        map_dir = project / "kovar_output/saureus/plots/functional_map"
+        pool.save_json(map_dir / "selection_counts.json",
+                       dict(distance_rule="min_distance > 100 bp and source DISTAL"))
     run = project / "benchmarks/biological_validation/example-001"
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
     def recorded_distances(proposals, args, stage, unitigs, graph, provenance):
-        for u, v in provenance:
-            assert (u, v) == (0, 1)
+        assert set(provenance) == {(0, 1)}
+        assert graph["k"] == (3 if has_manifest else 61)
+        assert provenance[(0, 1)]["connected"] == 5
         return {key: (1200, 5) for key in set(proposals) | set(provenance)}
 
     monkeypatch.setattr(pool, "query_distances", recorded_distances)
@@ -119,6 +133,10 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch):
     invoke("preflight")
     invoke("templates")
     invoke("prepare", "--annotation", annotation, "--controls", 1, "--lineage-caliper", 5)
+    summary = json.loads((run / "prepare/prepare_summary.json").read_text())
+    origin = summary["graph_distance_verification"]["settings_sources"]
+    assert origin["kmer_length"] == ("checkpoint" if has_manifest else "original unitig filename")
+    assert summary["graph_distance_verification"]["replayed_pairs"] == 1
     cases = rows(run / "prepare/cases.tsv")
     assert len(cases) == 1 and cases[0]["class_a"] == "gene_carriage"
     selected = rows(run / "prepare/matched_sets.tsv")
@@ -238,3 +256,46 @@ def test_unqueried_control_is_scored_without_mutating_checkpoint(tmp_path):
         assert scorer.certify(0, 2)[1] == "OK"
         assert scorer.certify(0, 3) == (False, "saved_decision", "")
     assert pool.digest(db_path) == before
+
+
+def test_legacy_distance_settings_handle_missing_or_contradictory_cutoffs(tmp_path):
+    unitigs = text(tmp_path / "example_k61.unitigs", "0 AGC\n")
+    args = SimpleNamespace(distal_bp=None, kmer_length=None)
+    map_counts = tmp_path / "selection_counts.json"
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE meta(key TEXT, value TEXT)")
+        with pytest.raises(ValueError, match="recorded --distal-bp"):
+            pool.distance_settings(db, {}, map_counts, unitigs, args)
+        pool.save_json(map_counts, dict(distance_rule="min_distance > 3000 bp and source DISTAL"))
+        graph, cutoff, sources, scanner_cutoff, checksums = pool.distance_settings(db, {}, map_counts, unitigs, args)
+        assert (graph["k"], cutoff, scanner_cutoff, checksums) == (61, 3000, None, False)
+        cases = gzipped(tmp_path / "associations.tsv.gz",
+                        "u\tv\tdistance_status\tmin_distance\tconnected_genomes\tp_upper\tp_exact\n"
+                        "0\t1\tLOCAL\t5000\t10\t0.00001\t0.00001\n")
+        support = gzipped(tmp_path / "gene_pair_support.tsv.gz",
+                          "u\tv\tu_gene\tv_gene\tgene_a\tgene_b\tp_upper\tmin_distance\n")
+        with pytest.raises(ValueError, match="Exported LOCAL distance"):
+            pool.map_support(support, cases, cutoff, 0.01, scanner_cutoff=scanner_cutoff)
+        args.distal_bp = 10000
+        _, cutoff, _, scanner_cutoff, _ = pool.distance_settings(db, {}, map_counts, unitigs, args)
+        assert (cutoff, scanner_cutoff) == (10000, 10000)
+
+
+def test_graph_replay_rejects_distance_or_connected_count_mismatch(tmp_path, monkeypatch):
+    graph_path = text(tmp_path / "graph.paths", str(text(tmp_path / "sample.graph", "test")) + "\n")
+    unitigs = text(tmp_path / "example_k61.unitigs", "0 AGC\n1 AAC\n")
+    args = SimpleNamespace(root=tmp_path, graph_paths=graph_path, edges=None,
+                           unitig_distance="mock", threads=1, distance_memory_mb=50)
+    monkeypatch.setattr(pool.shutil, "which", lambda name: "mock")
+    def external(command, **kwargs):
+        if command[1] == "--help":
+            return SimpleNamespace(stdout="", stderr="")
+        prefix = Path(command[command.index("--output-stem") + 1])
+        text(prefix.with_suffix(".ud"), "0 1 0 0 0 5 0 1400 0\n")
+        return None
+    monkeypatch.setattr(pool.subprocess, "run", external)
+    saved = {(0, 1): dict(distance=1200, connected=5)}
+    with pytest.raises(ValueError, match="Graph replay disagrees with discovery"):
+        pool.query_distances([], args, tmp_path / "mismatch", unitigs, {"k": 61}, saved)
+    saved[(0, 1)]["distance"] = 1400
+    assert pool.query_distances([], args, tmp_path / "match", unitigs, {"k": 61}, saved) == {(0, 1): (1400, 5)}

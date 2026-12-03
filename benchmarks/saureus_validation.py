@@ -64,6 +64,8 @@ def parser():
     c.add_argument("--nearby-bp", type=int, default=500)
     c.add_argument("--threads", type=int, default=4)
     c.add_argument("--distance-memory-mb", type=int, default=2000)
+    c.add_argument("--distal-bp", type=int, help="Discovery cutoff when absent from existing metadata")
+    c.add_argument("--kmer-length", type=int, help="Discovery graph k-mer size when absent from existing metadata")
     c.add_argument("--frequency-caliper", type=float, default=0.05)
     c.add_argument("--gene-frequency-caliper", type=float, default=0.10)
     c.add_argument("--lineage-caliper", type=float, default=0.30)
@@ -130,8 +132,10 @@ def resolve_paths(args):
         for name in ("controls", "draws_per_endpoint", "witnesses_per_case", "threads", "distance_memory_mb"):
             if getattr(args, name) < 1:
                 raise ValueError(f"--{name.replace('_', '-')} must be positive")
-        if min(args.case_limit, args.nearby_bp) < 0:
-            raise ValueError("Case limit and annotation distance must be nonnegative")
+        if min(args.case_limit, args.nearby_bp) < 0 or (args.distal_bp is not None and args.distal_bp < 0):
+            raise ValueError("Case limit and distance thresholds must be nonnegative")
+        if args.kmer_length is not None and args.kmer_length <= 0:
+            raise ValueError("--kmer-length must be positive")
         for name in ("frequency_caliper", "gene_frequency_caliper", "lineage_caliper", "connected_caliper"):
             value = getattr(args, name)
             if not math.isfinite(value) or value <= 0:
