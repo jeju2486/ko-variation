@@ -7,12 +7,15 @@ from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
 import tarfile
+from urllib.error import HTTPError
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
 
 from benchmarks import saureus_validation as cli
 from benchmarks import saureus_validation_pool as pool
+from benchmarks import saureus_validation_evidence as annotation_evidence
 from benchmarks.saureus_validation_af3 import SEARCH_FIELDS
 from benchmarks.saureus_validation_evidence import MUTATION_FIELDS, exact_mutation_evidence, matched_analysis
 
@@ -167,8 +170,6 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     assert pool.digest(run / "prepare/complete.json") == before_audit
 
     templates = run / "input_templates"
-    invoke("score-evidence", "--regulatory-evidence", templates / "regulatory_evidence.tsv",
-           "--regulatory-release", "frozen-collectf", "frozen-aureowiki")
     accessions = dict(zip(("alpha", "beta", "delta", "gamma"), ("P00001", "P00002", "P00003", "P00004")))
     accessions_file = tsv(project / "accessions.tsv", ("gene", "accession", "provenance"),
                           (dict(gene=g, accession=a, provenance="synthetic") for g, a in accessions.items()))
@@ -181,8 +182,18 @@ def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has
     spoke[13], spoke[15] = "intact:EBI-2", "spoke expansion"
     mitab_path = text(project / "intact.tsv", "\t".join(mitab) + "\n" + "\t".join(spoke) + "\n")
     act = ["--intact-mitab", mitab_path, "--intact-release", "synthetic", "--accessions", accessions_file]
-    invoke("validate-intact", *act)
+    uniprot = text(project / "species.tsv", "Entry\tSequence\tOrganism (ID)\n")
+    monkeypatch.setattr(cli, "download_intact_sources",
+                        lambda folder: (uniprot, mitab_path, dict(intact_release="synthetic", taxids=["1280"])))
+    invoke("validate-intact", "--fetch", "--preview", "--accessions", accessions_file)
     assert not (run / "intact/complete.json").exists()
+    assert not (run / "evidence").exists()
+    coverage = rows(run / "intact/intact_pair_coverage.tsv")
+    assert len(coverage) == 2 and all("arm" not in row and "set_id" not in row for row in coverage)
+    preview = json.loads((run / "intact/preview_summary.json").read_text())
+    assert preview["matched_pairs"] == 2 and preview["sets_with_all_accessions_resolved"] == 1
+    invoke("score-evidence", "--regulatory-evidence", templates / "regulatory_evidence.tsv",
+           "--regulatory-release", "frozen-collectf", "frozen-aureowiki")
     hits = rows(run / "intact/intact_hits.tsv")
     eligible = [hit for hit in hits if hit["eligible"] == "1"]
     assert len(hits) == 2 and len(eligible) == 1
@@ -472,3 +483,49 @@ def test_case_annotation_reuses_cache_covering_old_panel(tmp_path, monkeypatch):
     assert extra == stage / "annotation_controls/locus_to_gene.tsv"
     assert coverage == {4, 5}
     assert source.read_text() == "u\tv\n0\t1\n2\t3\n"
+
+
+def test_public_evidence_snapshot_uses_strain_taxids_and_reuses_downloads(tmp_path, monkeypatch):
+    requests = []
+    header = "Entry\tSequence\tOrganism (ID)\n"
+    reference_row = "\t".join(["-"] * 42) + "\n"
+
+    def download(url):
+        requests.append(url)
+        if "/stream?" in url:
+            raise HTTPError(url, 429, "stream rate limited", {}, None)
+        if "/search?" in url:
+            meta = {"X-UniProt-Release": "test-release", "X-Total-Results": "2",
+                    "Link": '<https://rest.uniprot.org/uniprotkb/next>; rel="next"'}
+            return (header + "P00001\tMA\t93062\n").encode(), meta
+        if url.endswith("/next"):
+            return (header + "P00002\tMF\t12345\n").encode(), {
+                "X-UniProt-Release": "test-release", "X-Total-Results": "2"}
+        clause = unquote(url)
+        assert all(f"taxid{side}:{i}" in clause for side in "AB" for i in (1280, 93062, 12345))
+        if "format=count" in clause:
+            return b"1\n", {}
+        assert "format=tab27" in clause
+        return reference_row.encode(), {}
+
+    monkeypatch.setattr(annotation_evidence, "public_download", download)
+    proteins, interactions, metadata = annotation_evidence.download_intact_sources(tmp_path)
+    assert metadata["taxids"] == ["1280", "12345", "93062"]
+    assert metadata["uniprot_rows"] == 2 and metadata["intact_rows"] == 1
+    assert len(rows(proteins)) == 2
+    with gzip.open(interactions, "rt") as stream:
+        assert stream.read() == reference_row
+    before = list(requests)
+    assert annotation_evidence.download_intact_sources(tmp_path)[2] == metadata
+    assert requests == before
+
+
+def test_evidence_panel_uses_only_matched_pairs(tmp_path):
+    stage = tmp_path / "prepare"
+    stage.mkdir()
+    pool.save_json(stage / "unitig_map.json", {})
+    text(stage / "cases.tsv", "pair_id\nextra-unmatched-case\n")
+    tsv(stage / "matched_sets.tsv", ("pair_id", "gene_a", "gene_b", "unitig_a", "unitig_b", "set_id", "arm"),
+        [dict(pair_id="matched", gene_a="a", gene_b="b", unitig_a=1, unitig_b=2, set_id="set", arm="case")])
+    pairs, _ = annotation_evidence.panel(tmp_path)
+    assert set(pairs) == {"matched"}

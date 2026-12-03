@@ -91,6 +91,19 @@ citation supporting the assignment independently of the relationship under revie
 
 ## Score the evidence and run IntAct validation
 
+Start the blinded IntAct review and accession coverage check with the matched panel.
+
+~~~bash
+kv validate-intact --fetch --preview
+~~~
+
+The command saves checksummed public UniProt and IntAct snapshots under **evidence_sources**
+and reuses them on retry. UniProt's *S. aureus* species query supplies the protein sequences
+and strain taxids used to retrieve IntAct MITAB records. **intact/preview_summary.json** gives
+panel and accession coverage counts, including complete matched sets. **intact/intact_hits.tsv**
+and **intact/intact_review_template.tsv** list records for review. This preview uses just the
+matched pairs and precedes the reviewed regulatory input.
+
 Keep the downloaded snapshots and the reviewed tables in the project data directory.
 The **templates** command creates TSV headers in **$run/input_templates**. Fill copies of them.
 
@@ -132,6 +145,10 @@ negative records and records without a publication cannot count toward the prima
 ~~~bash
 kv validate-intact "${act[@]}" --intact-review benchmark_inputs/intact_review.tsv
 ~~~
+
+When the draft came from **--fetch**, finish with **kv validate-intact --fetch --intact-review
+benchmark_inputs/intact_review.tsv** after the regulatory evidence stage. The run reuses the
+frozen snapshots that generated the review IDs.
 
 Set **--taxids** to the verified *S. aureus* species and strain taxonomy IDs represented in
 your snapshots. The default uses species ID 1280. Supply **--intact-mutations** when wanted.

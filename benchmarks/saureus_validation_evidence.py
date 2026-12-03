@@ -1,11 +1,17 @@
 """Join frozen experimental evidence and estimate matched recovery."""
 from collections import Counter, defaultdict
 import csv
+from datetime import datetime, timezone
 import gzip
 from hashlib import sha256
 import json
 import math
+from pathlib import Path
 import re
+import tempfile
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import urlopen
 
 from scipy.optimize import brentq
 from scipy.special import expit
@@ -28,12 +34,10 @@ def panel(run):
     prepared = run / "prepare"
     with (prepared / "unitig_map.json").open(encoding="utf-8") as stream:
         loci = json.load(stream)
-    pairs = unique(table(prepared / "cases.tsv", ("pair_id", "gene_a", "gene_b",
-                                                "unitig_a", "unitig_b")), "pair_id")
-    for row in table(prepared / "matched_sets.tsv", ("pair_id", "arm")):
-        old = pairs.setdefault(row["pair_id"], row)
-        if (old["gene_a"], old["gene_b"]) != (row["gene_a"], row["gene_b"]):
-            raise ValueError(f"Conflicting gene assignment for {row['pair_id']}")
+    pairs = unique(table(prepared / "matched_sets.tsv", ("pair_id", "gene_a", "gene_b",
+                                                        "unitig_a", "unitig_b", "set_id", "arm")), "pair_id")
+    if not pairs:
+        raise ValueError("The prepared panel has no complete matched sets")
     return pairs, loci
 
 
@@ -95,6 +99,111 @@ def score_evidence(args, run, stage):
         releases=args.regulatory_release, rows=len(records)))
 
 
+UNIPROT_TSV_COLUMNS = ("Entry", "Sequence", "Organism (ID)")
+UNIPROT_API = "https://rest.uniprot.org/uniprotkb/"
+INTACT_QUERY = "https://www.ebi.ac.uk/Tools/webservices/psicquic/intact/webservices/current/search/query/"
+
+
+def public_download(url):
+    with urlopen(url, timeout=90) as response:
+        return response.read(), response.headers
+
+
+def write_uniprot_snapshot(path):
+    fields = dict(query="taxonomy_id:1280", format="tsv", fields="accession,sequence,organism_id")
+    url = UNIPROT_API + "stream?" + urlencode(fields | {"compressed": "true"})
+    try:
+        raw, headers = public_download(url)
+        if not raw.startswith(b"\x1f\x8b"):
+            raise ValueError("Expected a gzip-compressed UniProt TSV response")
+        path.write_bytes(raw)
+        return url, headers.get("X-UniProt-Release")
+    except HTTPError as error:
+        if error.code not in {429, 502, 503, 504}:
+            raise
+
+    # The stream can be saturated. Follow UniProt's own cursor URL and
+    # verify the total count, format and database release on every page.
+    url = UNIPROT_API + "search?" + urlencode(fields | {"size": 500})
+    cursor = url
+    release = expected = None
+    seen = 0
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as stream:
+        while cursor:
+            page, headers = public_download(cursor)
+            lines = page.decode("utf-8-sig").splitlines()
+            if not lines or tuple(lines[0].split("\t")) != UNIPROT_TSV_COLUMNS or len(lines) == 1:
+                raise ValueError("UniProt returned an empty or malformed TSV page")
+            page_release = headers.get("X-UniProt-Release")
+            page_total = int(headers.get("X-Total-Results", "0"))
+            if release is None:
+                release, expected = page_release, page_total
+                stream.write(lines[0] + "\n")
+            if not release or page_release != release or page_total != expected:
+                raise ValueError("UniProt release or result count changed during the snapshot")
+            stream.writelines(line + "\n" for line in lines[1:])
+            seen += len(lines) - 1
+            next_page = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", ""))
+            cursor = next_page[1] if next_page else None
+        if seen != expected:
+            raise ValueError(f"UniProt snapshot is incomplete ({seen} of {expected} entries)")
+    return url, release
+
+
+def download_intact_sources(folder):
+    """Freeze species-level public snapshots without sending pilot proteins."""
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = folder / "source_manifest.json"
+    uniprot_path = folder / "saureus_uniprot.tsv.gz"
+    intact_path = folder / "intact.mitab.gz"
+    if manifest.is_file():
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        for path in (uniprot_path, intact_path):
+            if not path.is_file() or digest(path) != metadata["sha256"][path.name]:
+                raise ValueError(f"Frozen evidence source changed or is missing: {path}")
+        return uniprot_path, intact_path, metadata
+
+    with tempfile.TemporaryDirectory(prefix=".download-", dir=folder) as scratch:
+        uniprot_temp = Path(scratch) / uniprot_path.name
+        intact_temp = Path(scratch) / intact_path.name
+        uniprot_url, uniprot_release = write_uniprot_snapshot(uniprot_temp)
+        taxids, n_proteins = {"1280"}, 0
+        for row in table(uniprot_temp, UNIPROT_TSV_COLUMNS):
+            taxid = row["Organism (ID)"]
+            if not taxid.isdigit() or not row["Entry"] or not row["Sequence"]:
+                raise ValueError("Invalid row in the UniProt species snapshot")
+            taxids.add(taxid)
+            n_proteins += 1
+        if not n_proteins:
+            raise ValueError("UniProt returned no proteins for the S. aureus species query")
+
+        ordered = sorted(taxids, key=int)
+        query = " AND ".join("(" + " OR ".join(f"{field}:{taxid}" for taxid in ordered) + ")"
+                             for field in ("taxidA", "taxidB"))
+        base = INTACT_QUERY + quote(query, safe="")
+        count_raw, _ = public_download(base + "?format=count")
+        count = int(count_raw.strip())
+        page_size = 500
+        with gzip.open(intact_temp, "wt", encoding="utf-8", newline="") as stream:
+            for offset in range(0, count, page_size):
+                page, _ = public_download(base + "?" + urlencode(dict(
+                    format="tab27", firstResult=offset, maxResults=page_size)))
+                lines = [line for line in page.decode("utf-8-sig").splitlines()
+                         if line.strip() and not line.startswith("#")]
+                if len(lines) != min(page_size, count-offset) or any(len(line.split("\t")) < 36 for line in lines):
+                    raise ValueError("IntAct snapshot is incomplete or its MITAB format differs from the request")
+                stream.writelines(line + "\n" for line in lines)
+        retrieved = datetime.now(timezone.utc).isoformat()
+        metadata = dict(uniprot_url=uniprot_url, uniprot_release=uniprot_release,
+                        uniprot_rows=n_proteins, intact_query=base, intact_rows=count,
+                        intact_release=f"IntAct PSICQUIC queried {retrieved}", retrieved_utc=retrieved,
+                        taxids=ordered, sha256={path.name: digest(path) for path in (uniprot_temp, intact_temp)})
+        uniprot_temp.replace(uniprot_path)
+        intact_temp.replace(intact_path)
+        save_json(manifest, metadata)
+    return uniprot_path, intact_path, metadata
+
+
 def uniprot(field):
     return set(re.findall(r"(?:^|\|)uniprotkb:([A-Z0-9]+(?:-\d+)?)(?=$|[|(\s])", field, flags=re.I))
 
@@ -105,7 +214,7 @@ def uniprot_sequence_mappings(path, gene_hashes, taxids):
     genes = defaultdict(set)
     for row in table(gene_hashes, ("gene", "protein_sha256")):
         genes[row["protein_sha256"]].add(row["gene"])
-    for row in table(path, ("Entry", "Sequence", "Organism (ID)")):
+    for row in table(path, UNIPROT_TSV_COLUMNS):
         if row["Organism (ID)"] in taxids:
             checksum = sha256(row["Sequence"].strip().upper().encode()).hexdigest()
             for gene in sorted(genes[checksum]):
@@ -305,11 +414,30 @@ def validate_intact(args, run, stage):
                  for row in mappings))
     hits = mitab_hits(args.intact_mitab, id_gene, lookup, taxids)
     write_table(stage / "intact_hits.tsv", ACT_FIELDS, (hits[i] for i in sorted(hits)))
+    eligible_hits = Counter(row["pair_id"] for row in hits.values() if row["eligible"])
+    searchable = {pid for pid, pair in pairs.items()
+                  if all(ids_by_gene.get(pair[field]) for field in ("gene_a", "gene_b"))}
+    sets = defaultdict(set)
+    for pid, pair in pairs.items():
+        sets[pair["set_id"]].add(pid)
+    coverage = [dict(pair_id=pid, gene_a=pair["gene_a"], gene_b=pair["gene_b"],
+                     label_a=pair.get("label_a", ""), label_b=pair.get("label_b", ""),
+                     accessions_a="|".join(sorted(ids_by_gene.get(pair["gene_a"], ()))),
+                     accessions_b="|".join(sorted(ids_by_gene.get(pair["gene_b"], ()))),
+                     both_accessions_resolved=int(pid in searchable),
+                     eligible_intact_records=eligible_hits[pid])
+                for pid, pair in sorted(pairs.items())]
+    write_table(stage / "intact_pair_coverage.tsv", tuple(coverage[0]), coverage)
+    preview = dict(matched_pairs=len(pairs), matched_sets=len(sets), both_accessions_resolved=len(searchable),
+                   sets_with_all_accessions_resolved=sum(ids <= searchable for ids in sets.values()),
+                   pairs_with_eligible_intact_records=len(eligible_hits), eligible_intact_records=sum(eligible_hits.values()))
+    save_json(stage / "preview_summary.json", preview)
     if args.intact_review is None:
         write_table(stage / "intact_review_template.tsv", ("hit_id", "status", "notes"),
                     (dict(hit_id=hid, status="", notes="") for hid, row in sorted(hits.items()) if row["eligible"]))
-        if any(row["eligible"] for row in hits.values()):
-            print(f"Review eligible IntAct hits in {stage / 'intact_hits.tsv'} and rerun with --intact-review.")
+        if args.preview or any(row["eligible"] for row in hits.values()):
+            print(json.dumps(preview, indent=2))
+            print(f"IntAct review files: {stage}")
             return False
     rows = confirmed_intact(hits, args.intact_review) if args.intact_review else []
     rows += exact_mutation_evidence(args.intact_mutations, lookup, pairs, id_gene,
@@ -319,13 +447,11 @@ def validate_intact(args, run, stage):
     hits_by_pair = defaultdict(list)
     for row in rows:
         hits_by_pair[row["pair_id"]].append(row)
-    searchable, ambiguous = set(), set()
+    ambiguous = set()
     pair_rows = []
     for pid, pair in pairs.items():
         reviewed = hits_by_pair[pid]
         positive = any(int(row["gene_pair"]) for row in reviewed)
-        if all(ids_by_gene.get(pair[field]) for field in ("gene_a", "gene_b")):
-            searchable.add(pid)
         if not positive and any(row["status"] == "uncertain" for row in reviewed):
             ambiguous.add(pid)
         status = "supported" if positive else "ambiguous" if pid in ambiguous else (

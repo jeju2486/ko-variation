@@ -12,7 +12,8 @@ import subprocess
 from threadpoolctl import threadpool_limits
 from ko_variation.discovery_store import digest
 from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save_json, write_table
-from .saureus_validation_evidence import MUTATION_FIELDS, REG_FIELDS, score_evidence, validate_intact
+from .saureus_validation_evidence import (MUTATION_FIELDS, REG_FIELDS, download_intact_sources,
+                                          score_evidence, validate_intact)
 from .saureus_validation_af3 import export_af3, rank_candidates
 
 
@@ -84,14 +85,16 @@ def parser():
                    help="Release/access labels for the frozen CollecTF and AureoWiki sources")
 
     c = stage("validate-intact", "Match a frozen IntAct export, then calculate enrichment after review")
-    c.add_argument("--intact-mitab", type=Path, required=True, help="IntAct/IMEx MITAB 2.6 or 2.7, optionally gzipped")
-    c.add_argument("--intact-release", required=True)
+    c.add_argument("--preview", action="store_true", help="Generate the blinded matched-panel review and coverage files")
+    c.add_argument("--fetch", action="store_true", help="Fetch or reuse public IntAct/UniProt snapshots for S. aureus")
+    c.add_argument("--intact-mitab", type=Path, help="IntAct/IMEx MITAB 2.6 or 2.7, optionally gzipped")
+    c.add_argument("--intact-release")
     coverage = c.add_argument_group("Accession mapping (supply at least one)")
     coverage.add_argument("--accessions", type=Path, help="Reviewed Panaroo gene-to-UniProt mappings TSV")
     coverage.add_argument("--uniprot-proteome", type=Path, help="Frozen UniProt TSV with Entry, Sequence, Organism (ID)")
     c.add_argument("--intact-review", type=Path, help="Completed IntAct hit-review TSV")
     c.add_argument("--intact-mutations", type=Path, help="Normalized IMEx mutations review TSV")
-    c.add_argument("--taxids", nargs="+", default=["1280"],
+    c.add_argument("--taxids", nargs="+",
                    help="Accepted S. aureus NCBI taxids, including any verified strain taxids")
 
     c = stage("rank-candidates", "Generate a search queue and freeze reviewed unknown pairs")
@@ -152,10 +155,19 @@ def resolve_paths(args):
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
     if args.command == "validate-intact":
-        if any(not x.isdigit() or int(x) <= 0 for x in args.taxids):
-            raise ValueError("Use positive numeric taxids")
-        if not (args.accessions or args.uniprot_proteome):
-            raise ValueError("Supply --uniprot-proteome and/or --accessions")
+        if args.preview and args.intact_review:
+            raise ValueError("Use --preview to generate the review, then --intact-review to score it")
+        if args.fetch:
+            if args.intact_mitab or args.intact_release or args.uniprot_proteome or args.taxids:
+                raise ValueError("Choose --fetch for a public snapshot or supply your own source files and taxids")
+        else:
+            if not args.intact_mitab or not args.intact_release:
+                raise ValueError("Supply --fetch or both --intact-mitab and --intact-release")
+            if not (args.accessions or args.uniprot_proteome):
+                raise ValueError("Supply --uniprot-proteome and/or --accessions")
+            args.taxids = args.taxids or ["1280"]
+            if any(not x.isdigit() or int(x) <= 0 for x in args.taxids):
+                raise ValueError("Use positive numeric taxids")
 
 
 def templates(args):
@@ -193,7 +205,8 @@ STAGES = {
     "score-evidence": ("evidence", ("prepare",), ("regulatory_evidence.tsv", "source_manifest.json")),
     "validate-intact": ("intact", ("prepare", "evidence"), ("evidence_ledger.tsv", "pair_evidence.tsv",
                          "enrichment.tsv", "leave_top_publication_out.tsv", "source_manifest.json",
-                         "accession_crosswalk.tsv", "intact_hits.tsv")),
+                         "accession_crosswalk.tsv", "intact_hits.tsv", "intact_pair_coverage.tsv",
+                         "preview_summary.json")),
     "rank-candidates": ("candidates", ("prepare", "intact"), ("shortlist.tsv", "candidate_ranking.tsv",
                         "source_manifest.json")),
     "export-af3": ("af3", ("prepare", "candidates"), ("bundle/af3_jobs.tsv", "bundle/manifest.json",
@@ -235,8 +248,8 @@ def run_stage(args):
     name, dependencies, outputs = STAGES[args.command]
     folder = run / name
     folder.mkdir(parents=True, exist_ok=True)
-    arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
-                 if field != "replace_pilot"}
+    if args.command == "validate-intact" and args.preview:
+        dependencies = ("prepare",)
     marker = folder / "complete.json"
     with closing(sqlite3.connect(folder / ".stage.lock.sqlite", timeout=0)) as db:
         try:
@@ -246,6 +259,12 @@ def run_stage(args):
         parents = {dep: check_stage(run, dep) for dep in dependencies}
         if "prepare" in dependencies and not allele_pilot_prepared(run):
             raise ValueError("Run prepare --replace-pilot to build the strict allele-resolved panel first")
+        if args.command == "validate-intact" and args.fetch:
+            print("[validation] preparing frozen public IntAct and UniProt snapshots", flush=True)
+            args.uniprot_proteome, args.intact_mitab, metadata = download_intact_sources(run / "evidence_sources")
+            args.intact_release, args.taxids = metadata["intact_release"], metadata["taxids"]
+        arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
+                     if field != "replace_pilot"}
         if marker.is_file():
             existing = json.loads(marker.read_text(encoding="utf-8"))
             if ((name != "prepare" or allele_pilot_prepared(run))
