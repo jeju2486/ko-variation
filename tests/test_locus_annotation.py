@@ -1,5 +1,7 @@
 """Focused checks for annotation geometry, ambiguity and exported evidence."""
+from collections import namedtuple
 import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import pandas as pd
 from ko_variation.locus_annotation import create_geometry, qualify_reference, resolve_hits, annotate_work
 from ko_variation.network import build_gene_network
 from ko_variation.annotation_inputs import annotation_environment, main as annotation_main
+from ko_variation.pyseer_draft import filter_draft_hits
 
 
 class AnnotationEnvironmentTests(unittest.TestCase):
@@ -54,6 +57,39 @@ class AnnotationEnvironmentTests(unittest.TestCase):
                     annotation_environment(executable)
             for name in ('bwa','bedtools','gff2bed','pyseer'):
                 self.assertIn(name,str(error.exception))
+
+
+class DraftHitFilterTests(unittest.TestCase):
+    def test_cross_contig_hit_is_discarded_and_the_unitig_can_map_later(self):
+        mapping = namedtuple('Mapping', ['mapped', 'positions'])
+        hits = {
+            'first': [mapping(True, [('kvref66_ctg23', 1442, 1502, '+')]),
+                      mapping(True, [('kvref66_ctg23', 1442, 1502, '-'),
+                                     ('kvref66_ctg24', 140, 200, '+')]),
+                      mapping(True, [])],
+            'second': [mapping(True, [('kvref67_ctg0', 1, 61, '-')])],
+        }
+        contigs = {'kvref66_ctg23': ('sample66', 'contig23', 1500),
+                   'kvref66_ctg24': ('sample66', 'contig24', 200),
+                   'kvref67_ctg0': ('sample67', 'contig0', 500)}
+        audit = io.StringIO()
+        mapper = filter_draft_hits(lambda ref, fasta, algorithm: iter(hits[ref]), contigs,
+                                   [74, 91, 92], csv.writer(audit, delimiter='\t'))
+        first = list(mapper('first', 'queries.fa', 'fastmap'))
+        self.assertEqual(first[0], mapping(False, []))
+        self.assertEqual(first[1], mapping(True, [('kvref66_ctg24', 140, 200, '+')]))
+        self.assertEqual(first[2], mapping(True, []))
+        self.assertEqual(list(mapper('second', 'remaining.fa', 'fastmap')), hits['second'])
+        self.assertEqual([line.split('\t') for line in audit.getvalue().splitlines()],
+                         [['74', 'sample66', 'contig23', 'kvref66_ctg23', '1442', '1502', '1500'],
+                          ['91', 'sample66', 'contig23', 'kvref66_ctg23', '1442', '1502', '1500']])
+
+    def test_unknown_contig_is_an_input_error(self):
+        mapping = namedtuple('Mapping', ['mapped', 'positions'])
+        mapper = filter_draft_hits(lambda *args: iter([mapping(True, [('unknown', 1, 61, '+')])]),
+                                   {}, [74], csv.writer(io.StringIO(), delimiter='\t'))
+        with self.assertRaisesRegex(ValueError, 'Unknown qualified contig'):
+            list(mapper('reference', 'queries.fa', 'fastmap'))
 
 
 class LocusAnnotationTests(unittest.TestCase):

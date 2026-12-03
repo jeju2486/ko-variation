@@ -37,6 +37,10 @@ Panaroo sequence table. Use **--bakta** or **--gff-dir** if annotation inputs ar
 A supplied **--annotation** must cover the case and proposed control loci.
 The functional map's case-only annotation will usually leave too few controls mappable.
 
+Draft mapping discards BWA hits that extend past the end of a contig. A unitig whose hits
+all cross a boundary remains eligible to map in later references. Rejected intervals
+and their contig lengths are listed in **prepare/annotation/contig_boundary_hits.tsv**.
+
 Preparation draws potential controls sharing either case endpoint from frequency-compatible
 unitigs in the eligible discovery pool. It checks the run's joint-cell rule, reconciles both ends
 with the same annotation workflow, and uses the original graph-distance rule. Previously queried

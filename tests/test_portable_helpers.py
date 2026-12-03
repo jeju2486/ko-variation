@@ -1,6 +1,7 @@
 """Focused checks for portable selection and annotation after wrapper removal."""
 from pathlib import Path
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -57,9 +58,15 @@ class PortableHelperTests(unittest.TestCase):
                 "--bakta", str(root / "bakta"), "--out", str(root / "annotation")]
 
             def fake_pyseer(command, **kwargs):
-                Path(command[5]).write_text(
+                if command[1] == "-c":
+                    return subprocess.CompletedProcess(command, 0, stdout='{"pyseer":"fixture"}', stderr='')
+                self.assertEqual(Path(command[1]).name, "pyseer_draft.py")
+                Path(command[4]).write_text(
                     "AAAAA\t0\tkvref0_ctg0:1-5;x;x;x\n"
                     "CCCCC\t1\tkvref0_ctg0:9-13;x;x;x\n")
+                Path(command[command.index("--boundary-audit") + 1]).write_text(
+                    "locus\treference\tcontig\tqualified_contig\thit_start\thit_end\tcontig_length\n"
+                    "0\tS1\tcontig_1\tkvref0_ctg0\t18\t22\t20\n")
 
             with patch("ko_variation.annotation_inputs.shutil.which", return_value="tool"), \
                     patch("ko_variation.annotation_inputs.subprocess.run", side_effect=fake_pyseer):
@@ -69,6 +76,10 @@ class PortableHelperTests(unittest.TestCase):
             self.assertIn("tet(M)", resolved.label.iloc[0])
             audit = pd.read_csv(root / "annotation" / "annotation_status.tsv", sep="\t")
             self.assertEqual(audit.status.tolist(), ["RESOLVED", "AMBIGUOUS"])
+            summary = json.loads((root / "annotation" / "annotation_summary.json").read_text())
+            self.assertEqual(summary["contig_boundary_hits_rejected"], 1)
+            boundary_hits = pd.read_csv(root / "annotation" / "contig_boundary_hits.tsv", sep="\t")
+            self.assertEqual(boundary_hits.locus.tolist(), [0])
             self.assertEqual({row["gene"] for row in json.loads(audit.candidate_evidence.iloc[1])},
                              {"group_1", "other"})
             with patch("ko_variation.annotation_inputs.subprocess.run", side_effect=AssertionError("must reuse annotation")):

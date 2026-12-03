@@ -19,6 +19,7 @@ import pandas as pd
 
 from .locus_annotation import annotate_work, create_geometry, qualify_reference
 from .checkpoint import cache_matches, save_cache, stage_identity
+from .pyseer_draft import BOUNDARY_COLUMNS
 
 
 def annotation_environment(python, smoke_test=False):
@@ -197,9 +198,10 @@ def main(argv=None):
     try:
         args.out.mkdir(parents=True, exist_ok=True)
         outputs = [args.out / name for name in ("locus_to_gene.tsv", "annotation_status.tsv",
-                    "gene_catalog.tsv", "annotation_summary.json")]
+                    "gene_catalog.tsv", "annotation_summary.json", "contig_boundary_hits.tsv")]
+        draft_mapper = Path(__file__).resolve().with_name("pyseer_draft.py")
         identity = stage_identity("annotation", inputs + [Path(__file__),
-            Path(__file__).with_name("locus_annotation.py")],
+            Path(__file__).with_name("locus_annotation.py"), draft_mapper],
             dict(nearby_bp=args.nearby_bp, pyseer_python=args.pyseer_python), [args.bakta])
         manifest = args.out / "annotation.cache.json"
         if args.resume and cache_matches(manifest, identity, outputs):
@@ -215,22 +217,31 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="work-", dir=args.out) as folder:
             work = Path(folder)
             details = prepare_inputs(args.selected, args.fasta, args.unitigs, args.panaroo, args.bakta, work)
+            boundary_audit = work / "contig_boundary_hits.tsv"
             if details["selected_loci"]:
                 print("[locus annotation] mapping exact unitig sequences with Pyseer", flush=True)
                 print('[locus annotation] Pyseer log:',args.out/'pyseer.log',flush=True)
                 with (args.out / "pyseer.log").open("w") as log:
-                    subprocess.run([environment_report['python'], "-m", "pyseer.kmer_mapping.annotate_hits",
+                    subprocess.run([environment_report['python'], str(draft_mapper),
                         str(work / "queries.tsv"), str(work / "references.txt"),
-                        str(work / "pyseer_hits.tsv"), "--tmp-prefix", str(work)],
+                        str(work / "pyseer_hits.tsv"), "--tmp-prefix", str(work),
+                        "--geometry", str(work / "gene_geometry.sqlite"),
+                        "--boundary-audit", str(boundary_audit)],
                         cwd=work, env=annotation_env, stdout=log, stderr=subprocess.STDOUT, check=True)
             else:
                 (work / "pyseer_hits.tsv").touch()
+                with boundary_audit.open("w", encoding="utf-8", newline="") as stream:
+                    csv.writer(stream, delimiter="\t").writerow(BOUNDARY_COLUMNS)
             annotate_work(work, outputs[0], args.nearby_bp)
             summary = json.loads((work/'annotation_summary.json').read_text())
             summary['annotation_environment'] = environment_report
+            with boundary_audit.open(encoding="utf-8") as stream:
+                summary["contig_boundary_hits_rejected"] = sum(1 for _ in stream) - 1
             (work/'annotation_summary.json').write_text(json.dumps(summary,indent=2))
-            for name in ("annotation_status.tsv", "gene_catalog.tsv", "annotation_summary.json"):
-                shutil.copyfile(work / name, args.out / name)
+            print(f"[locus annotation] rejected {summary['contig_boundary_hits_rejected']:,} contig-boundary hits",
+                  flush=True)
+            for target in outputs[1:]:
+                shutil.copyfile(work / target.name, target)
         save_cache(manifest, identity, outputs)
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         sys.stderr.write(f"Locus annotation error: {exc}\n")

@@ -104,8 +104,11 @@ def hit_evidence(hit, db, nearby_bp):
         raise ValueError(f"Expected contig:start-end: {fields[0]}")
     contig, start, end = match[1], int(match[2]), int(match[3])
     reference = db.execute("SELECT reference, original_contig, length FROM contigs WHERE contig=?", (contig,)).fetchone()
-    if reference is None or not 1 <= start <= end <= reference[2]:
-        raise ValueError(f"Hit does not match reference geometry: {fields[0]}")
+    if reference is None:
+        raise ValueError(f"Unknown qualified contig in hit: {fields[0]}")
+    if not 1 <= start <= end <= reference[2]:
+        raise ValueError(f"Hit does not fit reference geometry: {fields[0]} "
+                         f"on {reference[0]}/{reference[1]} ({reference[2]} bp)")
     rows = db.execute("SELECT start, end, strand, gene, feature_id FROM cds WHERE contig=? AND start<=? AND end>=?",
                       (contig, end + nearby_bp, start - nearby_bp)).fetchall()
     overlaps = [row for row in rows if row[0] <= end and row[1] >= start]
