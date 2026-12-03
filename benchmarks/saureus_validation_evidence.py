@@ -34,10 +34,8 @@ PDB_FIELDS = ("hit_id", "pair_id", "record_id", "chains_a", "chains_b", "accessi
 PDB_REVIEW_FIELDS = ("hit_id", "status", "assembly_id", "chain_a", "chain_b", "pmid", "assay", "notes")
 
 
-def panel(run, *, include_unmatched=False):
+def prepared_pairs(run, *, include_unmatched=False):
     prepared = run / "prepare"
-    with (prepared / "unitig_map.json").open(encoding="utf-8") as stream:
-        loci = json.load(stream)
     pairs = unique(table(prepared / "matched_sets.tsv", ("pair_id", "gene_a", "gene_b",
                                                         "unitig_a", "unitig_b", "set_id", "arm")), "pair_id")
     if include_unmatched:
@@ -45,8 +43,21 @@ def panel(run, *, include_unmatched=False):
                        "pair_id")
         pairs = cases | pairs
     if not pairs:
-        raise ValueError("The prepared panel has no complete matched sets")
+        raise ValueError("The prepared panel has no pairs in the requested scope")
+    return pairs
+
+
+def panel(run, *, include_unmatched=False):
+    pairs = prepared_pairs(run, include_unmatched=include_unmatched)
+    loci = json.loads((run / "prepare/unitig_map.json").read_text(encoding="utf-8"))
     return pairs, loci
+
+
+def pair_groups(pairs, matched):
+    cases = {row["pair_id"] for row in matched if row["arm"] == "case"}
+    controls = {row["pair_id"] for row in matched if row["arm"] == "control"}
+    return {"all_cases": pairs.keys() - controls, "matched_cases": cases,
+            "matched_controls": controls, "unmatched_cases": pairs.keys() - cases - controls}
 
 
 def publication(value):
@@ -168,7 +179,7 @@ def europe_pmc_snapshot(url, ceiling, snapshots, path):
 
 
 def search_literature(args, run, stage):
-    pairs, _ = panel(run)
+    pairs = prepared_pairs(run)
     additions = defaultdict(list)
     if args.aliases:
         for row in table(args.aliases, LITERATURE_ALIAS_COLUMNS):
@@ -598,14 +609,11 @@ def matched_analysis(matched, positives, searchable, ambiguous):
 
 
 def validate_intact(args, run, stage):
-    pairs, _ = panel(run, include_unmatched=args.protein_only)
+    pairs = prepared_pairs(run, include_unmatched=args.protein_only)
     lookup = as_pair_lookup(pairs)
     matched = list(table(run / "prepare/matched_sets.tsv", ("set_id", "arm", "pair_id")))
-    matched_cases = {row["pair_id"] for row in matched if row["arm"] == "case"}
-    matched_controls = {row["pair_id"] for row in matched if row["arm"] == "control"}
-    matched_ids = matched_cases | matched_controls
-    groups = {"all_cases": pairs.keys() - matched_controls, "matched_cases": matched_cases,
-              "matched_controls": matched_controls, "unmatched_cases": pairs.keys() - matched_ids}
+    groups = pair_groups(pairs, matched)
+    matched_ids = groups["matched_cases"] | groups["matched_controls"]
     fields = ("gene", "accession", "provenance")
     taxids = set(args.taxids)
     mappings = list(uniprot_sequence_mappings(args.uniprot_proteome, run / "prepare/gene_protein_hashes.tsv", taxids))

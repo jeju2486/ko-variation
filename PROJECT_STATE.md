@@ -7,15 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- The supplementary S. aureus biological validation workflow prepares matched
-  distal controls, records reviewed experimental evidence, and packages reviewed
-  candidate inputs for AlphaFold 3. The database-first Zoo-Ardbeg run screens
-  all well-localised coding-allele cases and comparable distal controls through
-  frozen IntAct/IMEx and PDBe SIFTS data. Assay and assembly review precedes
-  enrichment on matched sets with complete identifier coverage. Full-cohort
-  yield is pending.
-  The MRSA252 supplement is assessed separately at gene-pair level using
-  unique annotated names, with exact-protein fallback and study bait coverage.
+- The supplementary S. aureus workflow compares gene-pair functional evidence
+  from frozen STRING channels on well-localised coding-allele cases and matched
+  distal controls. The primary endpoint uses non-transferred experimental or
+  curated evidence. The combined network is exploratory. Earlier IntAct/PDB
+  and MRSA252 pilots remain available for reproducing the published-assay checks.
+  The STRING comparison and protein-interface follow-up are separate analyses.
 
 - Development v0.9.5 adds bounded tiled admission for tree-backed PC
   hierarchy search, cached batched tree scores with early rejection, and

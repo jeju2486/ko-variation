@@ -17,6 +17,7 @@ from benchmarks import saureus_validation as cli
 from benchmarks import saureus_validation_pool as pool
 from benchmarks import saureus_validation_evidence as annotation_evidence
 from benchmarks import saureus_validation_mrsa252 as mrsa252
+from benchmarks import saureus_validation_string as string_evidence
 from benchmarks.saureus_validation_af3 import SEARCH_FIELDS
 from benchmarks.saureus_validation_evidence import MUTATION_FIELDS, exact_mutation_evidence, matched_analysis
 
@@ -359,6 +360,65 @@ def test_mrsa252_gene_names_require_unique_locus_and_study_coverage(tmp_path, mo
     assert pair_coverage["unmatched"]["study_eligible"] == "0"
     result = rows(stage / "enrichment.tsv")[0]
     assert (result["supported_cases"], result["supported_controls"], result["informative_sets"]) == ("1", "0", "1")
+
+
+def test_string_uses_native_support_and_excludes_unmapped_matched_sets(tmp_path):
+    run = tmp_path / "database"
+    prepared = run / "prepare"
+    prepared.mkdir(parents=True)
+    panaroo = text(tmp_path / "gene_presence_absence_roary.csv", "Gene,Non-unique Gene name\n"
+                   "alpha,alpha\nbeta,betold\ngamma,gamma\ndelta,delta\nmissing,shared\nother,shared\n")
+    fields = ("pair_id", "gene_a", "gene_b", "unitig_a", "unitig_b", "class_a", "class_b")
+    case = dict(zip(fields, ("case", "alpha", "beta", 0, 1, "coding_allele", "coding_allele")))
+    control = dict(case, pair_id="control", gene_b="gamma", unitig_b=2)
+    unmapped = dict(case, pair_id="unmapped", gene_b="missing", unitig_b=3)
+    other = dict(case, pair_id="other-control", gene_b="delta", unitig_b=4)
+    cases = tsv(prepared / "cases.tsv", fields, (case, unmapped))
+    matched = tsv(prepared / "matched_sets.tsv", ("set_id", "arm", *fields), (
+        dict(set_id="case", arm="case", **case), dict(set_id="case", arm="control", **control),
+        dict(set_id="unmapped", arm="case", **unmapped), dict(set_id="unmapped", arm="control", **other)))
+    hashes = text(prepared / "gene_protein_hashes.tsv",
+                  f"gene\tprotein_sha256\nalpha\t{sha256(b'MA').hexdigest()}\n")
+    summary = prepared / "prepare_summary.json"
+    pool.save_json(summary, dict(case_selection="allele_resolved_then_sampled",
+                                sources=[dict(path=str(panaroo), sha256=pool.digest(panaroo))]))
+    pool.save_json(prepared / "complete.json", dict(outputs={p.name: pool.digest(p)
+                   for p in (cases, matched, hashes, summary)}))
+
+    sources = run / "evidence_sources/string"
+    sources.mkdir(parents=True)
+    files = {kind: sources / name for kind, name in string_evidence.FILES.items()}
+    gzipped(files["sequences"], ">93061.p1\nMA\n>93061.p2\nMB\n>93061.p3\nMC\n>93061.p4\nMD\n>93061.p5\nME\n")
+    gzipped(files["aliases"], "#string_protein_id\talias\tsource\n93061.p2\tBETOLD\tUniProt_GN_Synonyms\n"
+            "93061.p3\tgamma\tUniProt_GN_Name\n93061.p4\tdelta\tUniProt_GN_Name\n"
+            "93061.p5\tshared\tUniProt_GN_Name\n")
+    channels = string_evidence.CHANNELS
+
+    def score(a, b, **values):
+        return " ".join((a, b, *(str(values.get(channel, 0)) for channel in channels))) + "\n"
+
+    gzipped(files["links.full"], " ".join(("protein1", "protein2", *channels)) + "\n"
+            + score("93061.p1", "93061.p2", database=500, combined_score=500)
+            + score("93061.p2", "93061.p1", database=500, combined_score=500)
+            + score("93061.p1", "93061.p3", experiments_transferred=700, combined_score=700)
+            + score("93061.p1", "93061.p5", experiments=500, combined_score=500))
+
+    command = stage_args("validate-string", tmp_path, run)
+    assert cli.main(command) == 0
+    stage = run / "string"
+    mapping = {row["gene"]: row for row in rows(stage / "identifier_crosswalk.tsv")}
+    assert mapping["alpha"]["mapping_method"] == "exact_protein"
+    assert mapping["beta"]["mapping_method"] == "unique_annotated_name"
+    assert mapping["missing"]["status"] == "ambiguous_mapping"
+    coverage = {row["pair_id"]: row for row in rows(stage / "pair_coverage.tsv")}
+    assert coverage["case"]["native_support"] == "1" and coverage["case"]["other_native_links_a"] == "1"
+    assert coverage["control"]["native_support"] == "0" and coverage["control"]["experiments_transferred"] == "700"
+    assert coverage["unmapped"]["native_support"] == "" and coverage["unmapped"]["database"] == ""
+    result = rows(stage / "enrichment.tsv")[0]
+    assert (result["supported_cases"], result["supported_controls"], result["incomplete_sets"]) == ("1", "0", "1")
+    descriptive = {row["channel"]: row for row in rows(stage / "channel_summary.tsv")}
+    assert descriptive["combined_exploratory"]["supported_controls"] == "1"
+    assert cli.main(command) == 0
 
 
 def test_synonymous_unitig_cannot_get_protein_specific_evidence(tmp_path):

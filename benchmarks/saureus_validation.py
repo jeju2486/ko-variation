@@ -11,11 +11,12 @@ import subprocess
 
 from threadpoolctl import threadpool_limits
 from ko_variation.discovery_store import digest
-from .saureus_validation_pool import audit_typing, prepare, prepare_inputs, save_json, write_table
+from .saureus_validation_pool import audit_typing, original_panaroo, prepare, prepare_inputs, save_json, write_table
 from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIELDS, REG_FIELDS,
                                           download_intact_sources, download_pdb_source, score_evidence,
                                           search_literature, validate_intact)
-from .saureus_validation_mrsa252 import mrsa252_sources, original_panaroo, validate_mrsa252
+from .saureus_validation_mrsa252 import mrsa252_sources, validate_mrsa252
+from .saureus_validation_string import string_sources, validate_string
 from .saureus_validation_af3 import export_af3, rank_candidates
 
 
@@ -81,6 +82,9 @@ def parser():
     c.add_argument("--distance-ratio", type=float, default=4)
     c.add_argument("--opportunity-ratio", type=float, default=8)
     c.add_argument("--publication-ratio", type=float, default=4)
+
+    c = stage("validate-string", "Compare native STRING functional evidence on the prepared panel")
+    c.add_argument("--panaroo", type=Path, help="Relocated Panaroo table used for the prepared panel")
 
     c = stage("search-literature", "Find publications for the blinded matched panel")
     c.add_argument("--aliases", type=Path, help="Optional reviewed gene aliases TSV")
@@ -226,6 +230,8 @@ STAGES = {
     "prepare": ("prepare", (), ("prepare_summary.json", "unitig_map.json", "cases.tsv",
                 "matched_sets.tsv", "matching_qc.tsv", "matching_balance.tsv", "pair_review.tsv", "pair_support.tsv",
                 "same_isolate_proteins.tsv", "unitig_sequence_support.tsv.gz", "gene_protein_hashes.tsv")),
+    "validate-string": ("string", ("prepare",), ("identifier_crosswalk.tsv", "pair_coverage.tsv",
+                        "coverage_summary.json", "enrichment.tsv", "channel_summary.tsv")),
     "search-literature": ("literature", ("prepare",), ()),
     "score-evidence": ("evidence", ("prepare",), ("regulatory_evidence.tsv", "source_manifest.json")),
     "validate-intact": ("intact", ("prepare", "evidence"), ("evidence_ledger.tsv", "pair_evidence.tsv",
@@ -286,6 +292,11 @@ def run_stage(args):
         parents = {dep: check_stage(run, dep) for dep in dependencies}
         if "prepare" in dependencies and not allele_pilot_prepared(run):
             raise ValueError("Run prepare --replace-pilot to build the strict allele-resolved panel first")
+        if args.command in {"validate-string", "validate-mrsa252"}:
+            args.panaroo = original_panaroo(run, args.panaroo)
+        if args.command == "validate-string":
+            print("[validation] preparing frozen STRING functional evidence", flush=True)
+            args.string_manifest = string_sources(run / "evidence_sources/string")
         if args.command == "validate-intact" and args.fetch:
             print("[validation] preparing frozen public IntAct and UniProt snapshots", flush=True)
             args.uniprot_proteome, args.intact_mitab, metadata = download_intact_sources(run / "evidence_sources")
@@ -294,7 +305,6 @@ def run_stage(args):
             print("[validation] preparing frozen public PDBe SIFTS snapshot", flush=True)
             args.pdb_sifts = download_pdb_source(run / "evidence_sources")
         if args.command == "validate-mrsa252":
-            args.panaroo = original_panaroo(run, args.panaroo)
             print("[validation] preparing frozen MRSA252 study and reference metadata", flush=True)
             args.mrsa252_manifest = mrsa252_sources(run / "evidence_sources/mrsa252")
         arguments = {field: str(value) if isinstance(value, Path) else value for field, value in vars(args).items()
@@ -326,6 +336,8 @@ def run_stage(args):
         if args.command == "prepare":
             with threadpool_limits(limits=1):
                 prepare(args, folder)
+        elif args.command == "validate-string":
+            validate_string(run, folder, args.panaroo, args.string_manifest)
         elif args.command == "search-literature":
             search_literature(args, run, folder)
             return

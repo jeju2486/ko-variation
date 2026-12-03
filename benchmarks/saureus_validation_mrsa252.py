@@ -13,8 +13,9 @@ from urllib.parse import urlencode
 from Bio import SeqIO
 
 from ko_variation.discovery_store import digest
-from .saureus_validation_evidence import matched_analysis, panel, public_download
-from .saureus_validation_pool import pair_key, save_json, table, unique, write_table
+from .saureus_validation_evidence import matched_analysis, pair_groups, prepared_pairs, public_download
+from .saureus_validation_pool import (gene_symbols, pair_key, panaroo_gene_symbols, protein_hash,
+                                      save_json, table, unique, write_table)
 
 
 WORKBOOK_URL = "https://ndownloader.figshare.com/files/4356823"
@@ -46,16 +47,6 @@ def published_pairs(workbook):
     if not observed or any(a not in baits or b not in flags for a, b in observed):
         raise ValueError("MRSA252 bait–prey records disagree with the study's protein catalogue")
     return set(flags), baits, {pair_key(a, b) for a, b in observed if a != b}
-
-
-def gene_symbols(value):
-    return {term for part in re.split(r"[;,|]+|~~~", value) if (term := part.strip().casefold())
-            and re.fullmatch(r"[a-z][a-z0-9_.-]*", term)
-            and not re.fullmatch(r"group_\d+|hypothetical|unknown|unnamed", term)}
-
-
-def protein_hash(sequence):
-    return sha256(sequence.upper().removesuffix("*").encode()).hexdigest()
 
 
 def write_reference_loci(path, raw):
@@ -129,24 +120,6 @@ def mrsa252_sources(folder):
     return manifest
 
 
-def original_panaroo(run, override):
-    prepared = run / "prepare"
-    summary = json.loads((prepared / "prepare_summary.json").read_text(encoding="utf-8"))
-    manifest = json.loads((prepared / "complete.json").read_text(encoding="utf-8"))
-    original = manifest.get("arguments", {}).get("panaroo")
-    if original:
-        sources = [row for row in summary["sources"] if Path(row["path"]) == Path(original)]
-    else:
-        sources = [row for row in summary["sources"] if Path(row["path"]).name in
-                   {"gene_presence_absence_roary.csv", "gene_presence_absence.csv"}]
-    if len(sources) != 1:
-        raise ValueError("Could not identify the Panaroo table recorded by prepare")
-    path = override or Path(sources[0]["path"])
-    if not path.is_file() or digest(path) != sources[0]["sha256"]:
-        raise ValueError(f"Supply the Panaroo table used during prepare, with --panaroo if it moved: {path}")
-    return path
-
-
 def map_genes(panaroo, protein_hashes, reference_features, records):
     names, loci_by_hash = defaultdict(set), defaultdict(set)
     for row in table(reference_features, ("locus_tag", "gene_symbols", "protein_sha256")):
@@ -154,8 +127,7 @@ def map_genes(panaroo, protein_hashes, reference_features, records):
             names[name].add(row["locus_tag"])
         for hashed in filter(None, row["protein_sha256"].split("|")):
             loci_by_hash[hashed].add(row["locus_tag"])
-    clusters = unique(table(panaroo, ("Gene",), delimiter=","), "Gene")
-    symbols = {gene: gene_symbols(row.get("Non-unique Gene name", "") or gene) for gene, row in clusters.items()}
+    symbols = panaroo_gene_symbols(panaroo)
     clusters_by_name = defaultdict(set)
     for gene, gene_names in symbols.items():
         for name in gene_names:
@@ -209,7 +181,7 @@ def validate_mrsa252(run, stage, panaroo, source_manifest):
     workbook, features, proteins = [sources / name for name in SOURCE_FILES]
     accessions, baits, published = published_pairs(workbook)
     records = study_proteins(proteins, accessions)
-    pairs, _ = panel(run, include_unmatched=True)
+    pairs = prepared_pairs(run, include_unmatched=True)
     crosswalk = map_genes(panaroo, run / "prepare/gene_protein_hashes.tsv", features, records)
     panel_genes = {pair[f"gene_{side}"] for pair in pairs.values() for side in "ab"}
     write_table(stage / "gene_name_crosswalk.tsv", ("gene", "gene_symbols", "reference_locus", "study_accession",
@@ -226,15 +198,12 @@ def validate_mrsa252(run, stage, panaroo, source_manifest):
                              reported_co_complex=int(reported), pmid=PMID if reported else "")
     write_table(stage / "pair_coverage.tsv", tuple(next(iter(coverage.values()))), coverage.values())
     matched = list(table(run / "prepare/matched_sets.tsv", ("set_id", "arm", "pair_id")))
-    cases = {row["pair_id"] for row in matched if row["arm"] == "case"}
-    controls = {row["pair_id"] for row in matched if row["arm"] == "control"}
     reported = {pid for pid, row in coverage.items() if row["reported_co_complex"]}
     eligible = {pid for pid, row in coverage.items() if row["study_eligible"]}
     both_mapped = {pid for pid, row in coverage.items() if row["both_mapped"]}
     by_group = {name: dict(pairs=len(ids), both_mapped=len(ids & both_mapped), study_eligible=len(ids & eligible),
                            reported_co_complex=len(ids & reported))
-                for name, ids in (("all_cases", coverage.keys()-controls), ("matched_cases", cases),
-                                  ("matched_controls", controls), ("unmatched_cases", coverage.keys()-cases-controls))}
+                for name, ids in pair_groups(pairs, matched).items()}
     result = matched_analysis(matched, reported, eligible, set())
     write_table(stage / "enrichment.tsv", tuple(result), (result,))
     methods = Counter(crosswalk[gene]["mapping_method"] for gene in panel_genes)

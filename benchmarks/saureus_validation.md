@@ -5,31 +5,62 @@ the confirmed KOVAR and Panaroo outputs. Relative data arguments resolve against
 The Python environment needs the KOVAR dependencies and Biopython. The prepare command also
 uses the existing Pyseer and PAN-GWES distance executables.
 
-## Run the database benchmark
+## Run the STRING functional benchmark
 
 Run the following commands from the project directory on Zoo-Ardbeg.
 
 ~~~bash
 export ROOT="$(pwd -P)"
 run="$ROOT/benchmarks/biological_validation/saureus-database"
-pilot="$ROOT/benchmarks/biological_validation/saureus-pilot-01"
 kv() { bash "$ROOT/ko-variation/benchmarks/run_saureus_validation.sh" "$1" --root "$ROOT" --run-dir "$run" "${@:2}"; }
 
-kv preflight
-kv prepare --controls 1 --reuse-case-annotation "$pilot/prepare"
-kv validate-intact --protein-only --fetch --pdb --preview
+kv validate-string
 ~~~
 
-Omit **--reuse-case-annotation** when no pilot exists. The runner checks the prior case
-annotation against the original inputs and mapper. It remaps case loci if the cache does
-not verify and maps additional control loci for this cohort. The database run has its own
-directory because the pilot's frozen panel has different cases and controls.
+The command uses the existing prepared cases and matched controls. If this is a new run,
+prepare the panel first.
+
+~~~bash
+kv preflight
+kv prepare --controls 1
+~~~
+
+For a new run, **--reuse-case-annotation** can reuse a verified case annotation from another
+run's prepare directory. The runner remaps case loci if the cache does not verify and maps
+any additional control loci for the new cohort. Freeze control settings before scoring evidence.
 
 **prepare/cases.tsv** contains the entire eligible KOVAR set when no case limit is supplied.
 **prepare/matched_sets.tsv** contains the cases with a comparable random distal control.
-Freeze the control proposal settings before reviewing evidence. **--controls 1** aims for
-one control per matched case. Raising **--draws-per-endpoint** yields more proposals at
-greater annotation and distance-query cost.
+Raising **--draws-per-endpoint** yields more control proposals at greater annotation and
+distance-query cost.
+
+The runner freezes the [STRING v12.5 full evidence, aliases and proteome files](https://string-db.org/cgi/download?species_text=Staphylococcus+aureus)
+for NCTC 8325 (taxon 93061). They go under **evidence_sources/string** with SHA-256 checksums.
+If downloads are blocked on Zoo-Ardbeg, copy the three organism-specific gzip files there
+and rerun. Use **--panaroo** if the original Panaroo table moved.
+
+The mapping uses exact full-protein matches and unique annotated names or locus aliases.
+**string/identifier_crosswalk.tsv** shows which mapping each cluster used. The score is at
+gene-pair level. **string/pair_coverage.tsv** preserves the unitig IDs and classes and records
+all STRING subscores. Empty score fields mean an unresolved endpoint. A score of zero on a
+mapped pair means the release supplies zero support in that channel. The two
+**other_native_links** columns record the number of qualifying neighbours of each protein
+excluding the tested pair, for checking differences in annotation coverage.
+
+The primary outcome requires a score of at least 400 out of 1,000 in **experiments** or
+**database**, using the channels without evidence transfer. **string/enrichment.tsv** uses
+matched sets where every member has two resolved protein IDs. **string/channel_summary.tsv**
+reports experimental, curated, transferred and combined-score counts. Treat the combined
+score as exploratory because it includes genomic co-occurrence and neighbourhood evidence.
+**string/coverage_summary.json** shows coverage and informativeness. This benchmark assesses
+external support for functional association. Selection on the exact unitig combination
+requires separate state-specific evidence.
+
+## Earlier IntAct and PDB pilot
+
+~~~bash
+kv validate-intact --protein-only --fetch --pdb --preview
+~~~
 
 **intact/preview_summary.json** reports identifier coverage for all eligible cases, matched
 cases, matched controls and unmatched cases. Inspect **intact/intact_pair_coverage.tsv** for
@@ -64,7 +95,7 @@ reconciled sequence states via **--intact-mutations**. Both claims are tracked i
 ledger. **evidence_sources** contains checksummed UniProt, IntAct and PDBe SIFTS snapshots.
 Use **--pdb-sifts** instead of **--pdb** if you already have a frozen SIFTS chain-mapping TSV.
 
-## Run the MRSA252 gene-pair comparison
+## Earlier MRSA252 gene-pair comparison
 
 Use the same prepared run directory. Install `xlrd` into the runner's Python environment if
 it is missing. The runner uses the original Panaroo table recorded by prepare. Supply

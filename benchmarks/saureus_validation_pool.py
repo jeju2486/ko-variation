@@ -83,6 +83,21 @@ def pair_id(genes):
     return "pair_" + sha256(json.dumps(genes).encode()).hexdigest()[:24]
 
 
+def gene_symbols(value):
+    return {term for part in re.split(r"[;,|]+|~~~", value) if (term := part.strip().casefold())
+            and re.fullmatch(r"[a-z][a-z0-9_.-]*", term)
+            and not re.fullmatch(r"group_\d+|hypothetical|unknown|unnamed", term)}
+
+
+def protein_hash(sequence):
+    return sha256(sequence.upper().removesuffix("*").encode()).hexdigest()
+
+
+def panaroo_gene_symbols(path):
+    clusters = unique(table(path, ("Gene",), delimiter=","), "Gene")
+    return {gene: gene_symbols(row.get("Non-unique Gene name", "") or gene) for gene, row in clusters.items()}
+
+
 def p_upper(row):
     return float(row.get("p_upper") or row["p_exact"])
 
@@ -689,6 +704,24 @@ def prepare_inputs(args):
     if (expected := identity.get("inputs", {}).get("fasta")) and digest(fasta) != expected:
         raise ValueError(f"Sample-ID FASTA checksum differs from discovery: {fasta}")
     return work, fasta, unitigs, panaroo, gene_data
+
+
+def original_panaroo(run, override):
+    prepared = run / "prepare"
+    summary = json.loads((prepared / "prepare_summary.json").read_text(encoding="utf-8"))
+    manifest = json.loads((prepared / "complete.json").read_text(encoding="utf-8"))
+    original = manifest.get("arguments", {}).get("panaroo")
+    if original:
+        sources = [row for row in summary["sources"] if Path(row["path"]) == Path(original)]
+    else:
+        sources = [row for row in summary["sources"] if Path(row["path"]).name in
+                   {"gene_presence_absence_roary.csv", "gene_presence_absence.csv"}]
+    if len(sources) != 1:
+        raise ValueError("Could not identify the Panaroo table recorded by prepare")
+    path = override or Path(sources[0]["path"])
+    if not path.is_file() or digest(path) != sources[0]["sha256"]:
+        raise ValueError(f"Supply the Panaroo table used during prepare, with --panaroo if it moved: {path}")
+    return path
 
 
 def profile_pair(key, loci, patterns, members, opportunities, counts, distance, connected, p, source):
