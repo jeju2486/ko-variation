@@ -18,6 +18,7 @@ RANK_FIELDS = ("rank", "pair_id", "gene_a", "gene_b", "label_a", "label_b", "uni
 JOB_FIELDS = ("job_name", "pair_id", "rank", "gene_a", "gene_b", "unitig_a", "unitig_b",
               "isolate", "feature_a", "feature_b", "protein_sha256_a", "protein_sha256_b",
               "model_seeds", "input_json")
+HOUSEKEEPING_FIELDS = ("gene", "function", "compartment", "citation")
 
 
 def verified_sequences(row):
@@ -26,12 +27,17 @@ def verified_sequences(row):
             and row["protein_sha256"] == hashlib.sha256(protein.encode()).hexdigest())
 
 
-def rank_candidates(args, run, stage):
-    allowed = unique(table(args.housekeeping, ("gene", "function", "compartment", "citation")), "gene")
+def reviewed_housekeeping(path):
+    allowed = unique(table(path, HOUSEKEEPING_FIELDS), "gene")
     for gene, row in allowed.items():
         if row["function"] not in {"central_metabolism", "housekeeping_biosynthesis"} or not all(
-                row[x] for x in ("compartment", "citation")):
+                (row[x] or "").strip() for x in ("compartment", "citation")):
             raise ValueError(f"Unverified housekeeping entry for {gene}")
+    return allowed
+
+
+def rank_candidates(args, run, stage):
+    allowed = reviewed_housekeeping(args.housekeeping)
     proteins = defaultdict(dict)
     for row in table(run / "prepare/same_isolate_proteins.tsv",
                      ("unitig", "isolate", "feature", "protein", "protein_sha256", "cds_sha256")):
@@ -152,6 +158,18 @@ def portable_tar(archive, source, root_name):
     temporary.replace(archive)
 
 
+def finalize_bundle(stage, root, run_id):
+    sums = sorted(p for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS")
+    (root / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.relative_to(root).as_posix()}\n" for p in sums),
+                                    encoding="ascii", newline="\n")
+    filename = run_id + ".af3-input.tar.gz"
+    archive = stage / filename
+    portable_tar(archive, root, run_id)
+    (stage / (filename + ".sha256")).write_text(f"{digest(archive)}  {filename}\n",
+                                                encoding="ascii", newline="\n")
+    return archive
+
+
 def export_af3(args, run, stage):
     seeds = positive_seed_list(args.seeds)
     shortlist = list(table(run / "candidates/shortlist.tsv", RANK_FIELDS))
@@ -188,12 +206,5 @@ def export_af3(args, run, stage):
     save_json(root / "manifest.json", dict(schema_version=1, run_id=run.name, job_count=len(jobs),
               dialect="alphafold3", input_version=1, model_seeds=seeds,
               shortlist_sha256=digest(run / "candidates/shortlist.tsv")))
-    sums = sorted(p for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS")
-    (root / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.relative_to(root).as_posix()}\n" for p in sums),
-                                    encoding="ascii", newline="\n")
-    filename = run.name + ".af3-input.tar.gz"
-    archive = stage / filename
-    portable_tar(archive, root, run.name)
-    (stage / (filename + ".sha256")).write_text(f"{digest(archive)}  {filename}\n",
-                                                encoding="ascii", newline="\n")
+    archive = finalize_bundle(stage, root, run.name)
     print(f"{len(jobs)} AlphaFold 3 input jobs: {archive}")

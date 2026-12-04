@@ -316,3 +316,34 @@ a relative-path job manifest, model seeds and sequence provenance.
 Every completed stage has a checksum marker and can be rerun with the same arguments.
 Use a new run directory to change a completed stage. Review templates are written before
 their stage is frozen.
+
+## Prepare AF3 inputs from the displayed map
+
+Run the map inventory on Zoo-Ardbeg. It uses the HTML's existing gene names and checks the
+number of supporting unitig pairs for every named edge against **gene_pair_support.tsv.gz**.
+Use **--map-html** if the displayed HTML is stored outside the functional-map directory.
+Use **--annotation** if the map's **locus_to_gene.tsv** was stored separately.
+
+~~~bash
+kv prepare-af3-map
+kv prepare-af3-map --housekeeping benchmark_inputs/housekeeping.tsv
+~~~
+
+The first command writes **af3-map/map_unitig_pairs.tsv.gz** and **edge_qc.tsv**. The second
+uses the same paths and also prepares AF3 inputs for reviewed, same-compartment housekeeping
+pairs. Both genes must have a resolved coding-allele witness. A full-length protein is taken
+from a unique complete CDS that contains the supporting unitig in the relevant isolate.
+Carriage, intergenic and unresolved witnesses are recorded separately in **unitig_typing.tsv**
+for the reviewed genes. Several unitig pairs can support one protein pair in an isolate.
+Each isolate contributes once per edge.
+
+The selected input is the most frequent observed joint protein pair, supported by at least
+three distinct isolates by default. Change this with **--min-shared-isolates**. Equal counts
+are resolved reproducibly by protein sequence hash and flagged in the edge report. Identical
+amino-acid pairs across edges share an AF3 job. **af3_jobs.tsv** lists the jobs, and
+**edge_to_job.tsv** preserves the mapping to genes and AF3 chain IDs.
+
+Transfer the checksummed **<run-id>.af3-input.tar.gz** from **af3-map** with its **.sha256**
+sidecar. The archive uses relative paths and contains inputs, a job manifest, edge links and
+internal checksums. This stage prepares KOVAR cases for structural follow-up. An enrichment
+test requires comparable controls evaluated under the same rules.

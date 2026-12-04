@@ -18,6 +18,7 @@ from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIE
 from .saureus_validation_mrsa252 import mrsa252_sources, validate_mrsa252
 from .saureus_validation_string import string_sources, validate_string
 from .saureus_validation_af3 import export_af3, rank_candidates
+from .saureus_validation_af3_map import inventory_sources, prepare_af3_map
 
 
 def parser():
@@ -123,6 +124,14 @@ def parser():
 
     c = stage("export-af3", "Write a checksummed AlphaFold 3 input archive")
     c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
+    c = stage("prepare-af3-map", "Audit all named map edges and prepare reviewed housekeeping AF3 inputs")
+    inputs(c)
+    c.add_argument("--map-html", type=Path, help="Exported KOVAR HTML (default: map.html in --map-dir)")
+    c.add_argument("--annotation", type=Path, help="Map's full locus_to_gene.tsv")
+    c.add_argument("--housekeeping", type=Path, help="Reviewed housekeeping TSV. Omit for a map-only audit.")
+    c.add_argument("--min-shared-isolates", type=int, default=3,
+                   help="Minimum distinct isolates carrying a verified joint protein state")
+    c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
     return result
 
 
@@ -131,7 +140,7 @@ def resolve_paths(args):
     for field, value in vars(args).items():
         if isinstance(value, Path):
             setattr(args, field, (args.root / value.expanduser()).resolve())
-    if args.command in {"prepare", "preflight"}:
+    if args.command in {"prepare", "preflight", "prepare-af3-map"}:
         args.results = args.results or args.root / "kovar_output/saureus/discovery/results"
         args.map_dir = args.map_dir or args.root / "kovar_output/saureus/plots/functional_map"
         if args.run_dir.is_relative_to(args.results) or args.run_dir.is_relative_to(args.map_dir):
@@ -179,6 +188,8 @@ def resolve_paths(args):
         raise ValueError("--max-hits must be between 1 and 1000")
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
+    if args.command == "prepare-af3-map" and args.min_shared_isolates < 1:
+        raise ValueError("--min-shared-isolates must be positive")
     if args.command == "validate-intact":
         if args.preview and (args.intact_review or args.pdb_review):
             raise ValueError("Use --preview to generate the review files before passing reviewed decisions")
@@ -244,6 +255,8 @@ STAGES = {
                         "source_manifest.json")),
     "export-af3": ("af3", ("prepare", "candidates"), ("bundle/af3_jobs.tsv", "bundle/manifest.json",
                    "bundle/SHA256SUMS")),
+    "prepare-af3-map": ("af3-map", (), ("map_unitig_pairs.tsv.gz", "unitig_typing.tsv", "edge_qc.tsv",
+                       "edge_to_job.tsv", "af3_jobs.tsv", "map_af3_summary.json")),
 }
 
 
@@ -272,8 +285,9 @@ def stage_input_paths(args, folder):
             and isinstance(value, Path)]
 
 
-def stage_input_digests(args, folder):
-    return {str(path): digest(path) for path in sorted(set(stage_input_paths(args, folder)))}
+def stage_input_digests(args, folder, paths=None):
+    files = stage_input_paths(args, folder) if paths is None else paths
+    return {str(path): digest(path) for path in sorted(set(files))}
 
 
 def run_stage(args):
@@ -301,6 +315,7 @@ def run_stage(args):
             print("[validation] preparing frozen public IntAct and UniProt snapshots", flush=True)
             args.uniprot_proteome, args.intact_mitab, metadata = download_intact_sources(run / "evidence_sources")
             args.intact_release, args.taxids = metadata["intact_release"], metadata["taxids"]
+        inputs = inventory_sources(args) if args.command == "prepare-af3-map" else None
         if args.command == "validate-intact" and args.pdb:
             print("[validation] preparing frozen public PDBe SIFTS snapshot", flush=True)
             args.pdb_sifts = download_pdb_source(run / "evidence_sources")
@@ -317,7 +332,7 @@ def run_stage(args):
                     previous_arguments[field] = arguments[field]
             if ((name != "prepare" or allele_pilot_prepared(run))
                     and previous_arguments == arguments and existing["dependencies"] == parents
-                    and existing["inputs"] == stage_input_digests(args, folder)):
+                    and existing["inputs"] == stage_input_digests(args, folder, inputs)):
                 check_stage(run, name)
                 print(f"Reusing verified completed stage: {folder}")
                 return
@@ -357,8 +372,15 @@ def run_stage(args):
             export_af3(args, run, folder)
             archive = run.name + ".af3-input.tar.gz"
             outputs = (*outputs, archive, archive + ".sha256")
+        elif args.command == "prepare-af3-map":
+            archive = prepare_af3_map(args, folder, inputs)
+            if archive is None:
+                print(f"Map audit written to {folder}")
+                return
+            outputs = (*outputs, archive.name, archive.name + ".sha256")
         save_json(marker, dict(arguments=arguments, dependencies=parents,
-                               inputs=stage_input_digests(args, folder), outputs={path: digest(folder / path) for path in outputs}))
+                               inputs=stage_input_digests(args, folder, inputs),
+                               outputs={path: digest(folder / path) for path in outputs}))
         print(f"Completed {name}: {folder}")
 
 
