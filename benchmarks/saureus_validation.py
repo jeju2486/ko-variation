@@ -18,7 +18,7 @@ from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIE
 from .saureus_validation_mrsa252 import mrsa252_sources, validate_mrsa252
 from .saureus_validation_string import string_sources, validate_string
 from .saureus_validation_af3 import export_af3, rank_candidates
-from .saureus_validation_af3_map import inventory_sources, prepare_af3_map
+from .saureus_validation_af3_map import audit_af3_coverage, inventory_sources, prepare_af3_map
 
 
 def parser():
@@ -42,6 +42,14 @@ def parser():
                 ("panaroo", "Panaroo gene_presence_absence[_roary].csv"),
                 ("gene-data", "Panaroo gene_data.csv")):
             command.add_argument("--"+field, type=Path, help=help_text)
+
+    def af3_map_inputs(command):
+        inputs(command)
+        command.add_argument("--map-html", type=Path, help="Exported KOVAR HTML (default: map.html in --map-dir)")
+        command.add_argument("--annotation", type=Path, help="Map's full locus_to_gene.tsv")
+        command.add_argument("--housekeeping", type=Path, help="Reviewed housekeeping TSV")
+        command.add_argument("--min-shared-isolates", type=int, default=3,
+                             help="Minimum distinct isolates carrying a verified joint protein state")
 
     stage("templates", "Create empty schemas for reviewed inputs")
     stage("audit-typing", "Explain which unitig witnesses failed typing in a completed preparation")
@@ -124,15 +132,12 @@ def parser():
 
     c = stage("export-af3", "Write a checksummed AlphaFold 3 input archive")
     c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
+    c = stage("audit-af3-coverage", "Count verified protein coverage across all named edges")
+    af3_map_inputs(c)
     c = stage("prepare-af3-map", "Audit all named map edges and prepare reviewed housekeeping AF3 inputs")
-    inputs(c)
-    c.add_argument("--map-html", type=Path, help="Exported KOVAR HTML (default: map.html in --map-dir)")
-    c.add_argument("--annotation", type=Path, help="Map's full locus_to_gene.tsv")
-    c.add_argument("--housekeeping", type=Path, help="Reviewed housekeeping TSV. Omit for a map-only audit.")
+    af3_map_inputs(c)
     c.add_argument("--gene-pair", action="store_true",
                    help="Use verified same-isolate proteins for gene-pair follow-up without requiring cohort-wide allele typing.")
-    c.add_argument("--min-shared-isolates", type=int, default=3,
-                   help="Minimum distinct isolates carrying a verified joint protein state")
     c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
     return result
 
@@ -142,7 +147,7 @@ def resolve_paths(args):
     for field, value in vars(args).items():
         if isinstance(value, Path):
             setattr(args, field, (args.root / value.expanduser()).resolve())
-    if args.command in {"prepare", "preflight", "prepare-af3-map"}:
+    if args.command in {"prepare", "preflight", "prepare-af3-map", "audit-af3-coverage"}:
         args.results = args.results or args.root / "kovar_output/saureus/discovery/results"
         args.map_dir = args.map_dir or args.root / "kovar_output/saureus/plots/functional_map"
         if args.run_dir.is_relative_to(args.results) or args.run_dir.is_relative_to(args.map_dir):
@@ -190,8 +195,8 @@ def resolve_paths(args):
         raise ValueError("--max-hits must be between 1 and 1000")
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
-    if args.command == "prepare-af3-map":
-        if args.gene_pair and args.housekeeping is None:
+    if args.command in {"prepare-af3-map", "audit-af3-coverage"}:
+        if args.command == "prepare-af3-map" and args.gene_pair and args.housekeeping is None:
             raise ValueError("--gene-pair requires a reviewed --housekeeping TSV")
         if args.housekeeping is not None and not args.housekeeping.is_file():
             raise ValueError(f"--housekeeping needs a completed TSV file, got {args.housekeeping}. "
@@ -265,6 +270,7 @@ STAGES = {
                    "bundle/SHA256SUMS")),
     "prepare-af3-map": ("af3-map", (), ("map_unitig_pairs.tsv.gz", "unitig_typing.tsv", "edge_qc.tsv",
                        "edge_to_job.tsv", "af3_jobs.tsv", "map_af3_summary.json")),
+    "audit-af3-coverage": ("af3-coverage", (), ("coverage_summary.json",)),
 }
 
 
@@ -323,7 +329,9 @@ def run_stage(args):
             print("[validation] preparing frozen public IntAct and UniProt snapshots", flush=True)
             args.uniprot_proteome, args.intact_mitab, metadata = download_intact_sources(run / "evidence_sources")
             args.intact_release, args.taxids = metadata["intact_release"], metadata["taxids"]
-        inputs = inventory_sources(args) if args.command == "prepare-af3-map" else None
+        inputs = None
+        if args.command in {"prepare-af3-map", "audit-af3-coverage"}:
+            inputs = inventory_sources(args, coverage=args.command == "audit-af3-coverage")
         if args.command == "validate-intact" and args.pdb:
             print("[validation] preparing frozen public PDBe SIFTS snapshot", flush=True)
             args.pdb_sifts = download_pdb_source(run / "evidence_sources")
@@ -380,6 +388,8 @@ def run_stage(args):
             export_af3(args, run, folder)
             archive = run.name + ".af3-input.tar.gz"
             outputs = (*outputs, archive, archive + ".sha256")
+        elif args.command == "audit-af3-coverage":
+            audit_af3_coverage(args, folder)
         elif args.command == "prepare-af3-map":
             archive = prepare_af3_map(args, folder, inputs)
             if archive is None:

@@ -9,7 +9,7 @@ from ko_variation.discovery_store import digest, write_gzip
 
 from .saureus_validation_af3 import finalize_bundle, job_json, positive_seed_list, reviewed_housekeeping
 from .saureus_validation_pool import (
-    TYPING_COUNT_FIELDS, Patterns, first_file, pair_id, pair_key, prepare_inputs, protein_hash,
+    TYPING_COUNT_FIELDS, Patterns, first_file, fully_coding, pair_id, pair_key, prepare_inputs, protein_hash,
     read_locus_annotations, save_json, table, type_loci, unique, write_table,
 )
 
@@ -26,16 +26,18 @@ EDGE_JOB_FIELDS = (*PAIR_FIELDS, "job_name", "chain_a", "chain_b", "protein_sha2
 JOB_FIELDS = ("job_name", "input_json", "protein_sha256_a", "protein_sha256_b", "linked_edges")
 
 
-def inventory_sources(args):
+def inventory_sources(args, *, coverage=False):
     args.map_html = args.map_html or first_file([args.map_dir / "map.html", args.map_dir / "map_saureus.html"])
     args.map_support = args.map_dir / "gene_pair_support.tsv.gz"
     paths = [args.map_html, args.map_support]
     if args.housekeeping:
         if not reviewed_housekeeping(args.housekeeping):
             raise ValueError(f"No reviewed genes in {args.housekeeping}. The templates command only creates a header.")
+        paths.append(args.housekeeping)
+    if args.housekeeping or coverage:
         args.annotation = args.annotation or args.map_dir / "annotation/locus_to_gene.tsv"
         args.work, args.fasta, args.unitigs, args.panaroo, args.gene_data = prepare_inputs(args)
-        paths.extend((args.housekeeping, args.annotation, args.fasta, args.unitigs, args.panaroo, args.gene_data,
+        paths.extend((args.annotation, args.fasta, args.unitigs, args.panaroo, args.gene_data,
                       args.results / "run_identity.json", args.results / "unitigs.tsv.gz",
                       args.work / "prepared.json", args.work / "patterns.bin"))
     return paths
@@ -80,6 +82,36 @@ def supporting_unitigs(path, edges):
     return groups
 
 
+def expected_unitig_genes(groups):
+    expected = defaultdict(set)
+    for genes, witnesses in groups.items():
+        for pair in witnesses:
+            for unitig, gene in zip(pair, genes):
+                expected[unitig].add(gene)
+    return expected
+
+
+def load_map_proteins(args, expected, *, diagnostics=None):
+    patterns = Patterns(args.work, args.results)
+    wanted = set(expected)
+    if any(u >= len(patterns.pids) or patterns.pids[u] < 0 for u in wanted):
+        raise ValueError("Map unitig IDs are incompatible with the discovery checkpoint")
+    map_annotations = read_locus_annotations(args.annotation, wanted)
+    annotations = {u: row for u, row in map_annotations.items() if row["gene"] in expected[u]}
+    try:
+        loci, isoforms = type_loci(wanted, annotations, patterns, args.unitigs, args.panaroo,
+                                 args.gene_data, {}, {}, {}, diagnostics=diagnostics)
+    finally:
+        patterns.present.cache_clear()
+    return loci, isoforms, map_annotations
+
+
+def reviewed_edges(groups, housekeeping):
+    allowed = reviewed_housekeeping(housekeeping) if housekeeping else {}
+    return {genes: group for genes, group in groups.items() if set(genes) <= allowed.keys()
+            and allowed[genes[0]]["compartment"] == allowed[genes[1]]["compartment"]}
+
+
 def joint_states(genes, witnesses, loci, isoforms, *, gene_pair=False):
     proteins_by_isolate, counts = {}, Counter()
     for u, v in witnesses:
@@ -113,6 +145,64 @@ def joint_states(genes, witnesses, loci, isoforms, *, gene_pair=False):
     return Counter(proteins_by_isolate.values()), counts
 
 
+def most_frequent_pair(states):
+    count = max(states.values())
+    tied = [pair for pair, n in states.items() if n == count]
+    pair = min(tied, key=lambda items: tuple(map(protein_hash, items)))
+    return pair, count, len(tied)
+
+
+def audit_af3_coverage(args, stage):
+    """Count technical coverage across the named map with aggregate output."""
+    edges, summary = rendered_edges(args.map_html)
+    if not edges:
+        raise ValueError("The map contains no edges with two named genes")
+    groups = supporting_unitigs(args.map_support, edges)
+    expected = expected_unitig_genes(groups)
+    print(f"Checking {len(expected):,} distinct unitigs across {len(groups):,} named edges", flush=True)
+    loci, isoforms, _ = load_map_proteins(args, expected)
+    reviewed = reviewed_edges(groups, args.housekeeping)
+    counts = dict.fromkeys(("with_joint_proteins", "below_min_shared_isolates", "eligible_edges"), 0)
+    reviewed_counts = counts.copy()
+    technical_jobs, reviewed_jobs = set(), set()
+    for genes, witnesses in groups.items():
+        states, _ = joint_states(genes, witnesses, loci, isoforms, gene_pair=True)
+        if not states:
+            continue
+        counts["with_joint_proteins"] += 1
+        in_panel = genes in reviewed
+        if in_panel:
+            reviewed_counts["with_joint_proteins"] += 1
+        pair, count, _ = most_frequent_pair(states)
+        if count < args.min_shared_isolates:
+            counts["below_min_shared_isolates"] += 1
+            if in_panel:
+                reviewed_counts["below_min_shared_isolates"] += 1
+            continue
+        hashes = pair_key(*(protein_hash(sequence) for sequence in pair))
+        counts["eligible_edges"] += 1
+        technical_jobs.add(hashes)
+        if in_panel:
+            reviewed_counts["eligible_edges"] += 1
+            reviewed_jobs.add(hashes)
+    summary.update(
+        support_rows=sum(edges.values()), min_shared_isolates=args.min_shared_isolates,
+        unitigs=dict(total=len(loci), with_assigned_gene=sum(bool(row["gene"]) for row in loci.values()),
+                     with_fully_coding_hits=sum(bool(row["hits"]) and fully_coding(row["hits"])
+                                                for row in loci.values()),
+                     with_verified_full_length_protein=len(isoforms),
+                     by_class=dict(Counter(row["unitig_class"] for row in loci.values())),
+                     protein_verified_by_class=dict(Counter(loci[u]["unitig_class"] for u in isoforms))),
+        map_gene_pair_coverage=dict(**counts, unique_inputs=len(technical_jobs),
+                                    without_joint_proteins=len(groups) - counts["with_joint_proteins"]),
+        reviewed_export_coverage=dict(panel_supplied=bool(args.housekeeping), panel_edges=len(reviewed),
+                                      **reviewed_counts, unique_inputs=len(reviewed_jobs),
+                                      without_joint_proteins=len(reviewed) - reviewed_counts["with_joint_proteins"]),
+    )
+    save_json(stage / "coverage_summary.json", summary)
+    print(json.dumps(summary, indent=2))
+
+
 def prepare_af3_map(args, stage, sources):
     edges, summary = rendered_edges(args.map_html)
     if not edges:
@@ -123,29 +213,12 @@ def prepare_af3_map(args, stage, sources):
                 for witness in sorted(witnesses)))
     summary.update(named_support_rows=sum(edges.values()),
                    named_unitigs=len({u for witnesses in groups.values() for pair in witnesses for u in pair}))
-    allowed = reviewed_housekeeping(args.housekeeping) if args.housekeeping else {}
-    eligible = {genes: group for genes, group in groups.items() if set(genes) <= allowed.keys()
-                and allowed[genes[0]]["compartment"] == allowed[genes[1]]["compartment"]}
+    eligible = reviewed_edges(groups, args.housekeeping)
     summary["reviewed_same_compartment_edges"] = len(eligible)
     loci, isoforms, details = {}, {}, {}
     if eligible:
-        patterns = Patterns(args.work, args.results)
-        expected_genes = defaultdict(set)
-        for genes, witnesses in eligible.items():
-            for pair in witnesses:
-                for unitig, gene in zip(pair, genes):
-                    expected_genes[unitig].add(gene)
-        wanted = set(expected_genes)
-        if any(u >= len(patterns.pids) or patterns.pids[u] < 0 for u in wanted):
-            raise ValueError("Map unitig IDs are incompatible with the discovery checkpoint")
-        map_annotations = read_locus_annotations(args.annotation, wanted)
-        eligible_genes = {gene for genes in eligible for gene in genes}
-        annotations = {u: row for u, row in map_annotations.items() if row["gene"] in eligible_genes}
-        try:
-            loci, isoforms = type_loci(wanted, annotations, patterns, args.unitigs, args.panaroo,
-                                     args.gene_data, {}, {}, {}, diagnostics=details)
-        finally:
-            patterns.present.cache_clear()
+        expected_genes = expected_unitig_genes(eligible)
+        loci, isoforms, map_annotations = load_map_proteins(args, expected_genes, diagnostics=details)
         for unitig, row in details.items():
             observed = map_annotations.get(unitig, {}).get("gene", "")
             expected = expected_genes[unitig]
@@ -174,12 +247,10 @@ def prepare_af3_map(args, stage, sources):
             record["status"] = ("no_joint_full_length_proteins" if counts["protein_witnesses_checked"]
                                 else missing_witness)
             if states:
-                selected_isolates = max(states.values())
-                tied = [proteins for proteins, count in states.items() if count == selected_isolates]
-                record.update(selected_isolates=selected_isolates, tied_protein_pairs=len(tied),
+                pair, selected_isolates, tied = most_frequent_pair(states)
+                record.update(selected_isolates=selected_isolates, tied_protein_pairs=tied,
                               status="below_min_shared_isolates")
                 if selected_isolates >= args.min_shared_isolates:
-                    pair = min(tied, key=lambda items: tuple(map(protein_hash, items)))
                     hashes = tuple(map(protein_hash, pair))
                     chain_a, chain_b = ("A", "B") if hashes[0] <= hashes[1] else ("B", "A")
                     job_hashes = pair_key(*hashes)

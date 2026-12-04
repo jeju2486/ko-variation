@@ -319,6 +319,21 @@ their stage is frozen.
 
 ## Prepare AF3 inputs from the displayed map
 
+Run the protein coverage check on Zoo-Ardbeg before preparing jobs:
+
+~~~bash
+kv audit-af3-coverage --housekeeping benchmark_inputs/housekeeping.tsv
+~~~
+
+**af3-coverage/coverage_summary.json** counts distinct supporting unitigs with at
+least one verified full-length protein, edges with verified proteins in the same
+isolate, edges that meet the minimum number of isolates carrying the same protein
+pair, and the number of distinct protein-pair inputs after deduplication. These
+map-wide technical coverage counts cover every named edge. The optional
+**--housekeeping** file adds the corresponding counts for the reviewed export panel.
+The audit reports aggregate counts, and **prepare-af3-map --gene-pair** creates the
+transferable bundle from the reviewed panel.
+
 Run the map inventory on Zoo-Ardbeg. It uses the HTML's existing gene names and checks the
 number of supporting unitig pairs for every named edge against **gene_pair_support.tsv.gz**.
 Use **--map-html** if the displayed HTML is stored outside the functional-map directory.

@@ -113,6 +113,35 @@ def stage_args(command, root, run, *extras):
     return [command, "--root", str(root), "--run-dir", str(run), *extras]
 
 
+def test_af3_protein_coverage_includes_edges_outside_review(tmp_path):
+    annotation = fixture(tmp_path)
+    map_dir = tmp_path / "kovar_output/saureus/plots/functional_map"
+    text(map_dir / "map.html", '<script id="data" type="application/json">' + json.dumps({
+        "nodes": [dict(gene=gene, annotation_names=gene) for gene in ("alpha", "beta", "delta")],
+        "edges": [dict(gene_a="alpha", gene_b=partner, n_locus_pairs=1) for partner in ("beta", "delta")],
+    }) + "</script>")
+    gzipped(map_dir / "gene_pair_support.tsv.gz", "u\tv\tu_gene\tv_gene\tgene_a\tgene_b\n"
+            "0\t1\talpha\tbeta\talpha\tbeta\n0\t2\talpha\tdelta\talpha\tdelta\n")
+    approved = tsv(tmp_path / "housekeeping.tsv", ("gene", "function", "compartment", "citation"),
+                   [dict(gene=g, function="central_metabolism", compartment="cytosol", citation="synthetic")
+                    for g in ("alpha", "beta")])
+    run = tmp_path / "structural-validation"
+    options = ("--annotation", str(annotation), "--housekeeping", str(approved))
+    assert cli.main(stage_args("audit-af3-coverage", tmp_path, run, *options)) == 0
+    report = json.loads((run / "af3-coverage/coverage_summary.json").read_text())
+    assert report["named_edges"] == 2
+    assert report["unitigs"]["total"] == report["unitigs"]["with_verified_full_length_protein"] == 3
+    assert report["map_gene_pair_coverage"]["eligible_edges"] == 2
+    assert report["map_gene_pair_coverage"]["unique_inputs"] == 2
+    assert report["reviewed_export_coverage"]["panel_edges"] == 1
+    assert report["reviewed_export_coverage"]["unique_inputs"] == 1
+    assert not list(run.rglob("*.af3-input.tar.gz"))
+
+    assert cli.main(stage_args("prepare-af3-map", tmp_path, run, *options, "--gene-pair")) == 0
+    job_count = len(rows(run / "af3-map/af3_jobs.tsv"))
+    assert job_count == report["reviewed_export_coverage"]["unique_inputs"]
+
+
 def test_gene_pair_af3_excludes_unverifiable_isolates(tmp_path):
     annotation = fixture(tmp_path)
     map_dir = tmp_path / "kovar_output/saureus/plots/functional_map"
