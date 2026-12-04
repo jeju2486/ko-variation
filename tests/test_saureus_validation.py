@@ -18,7 +18,7 @@ from benchmarks import saureus_validation_pool as pool
 from benchmarks import saureus_validation_evidence as annotation_evidence
 from benchmarks import saureus_validation_mrsa252 as mrsa252
 from benchmarks import saureus_validation_string as string_evidence
-from benchmarks.saureus_validation_af3 import SEARCH_FIELDS
+from benchmarks.saureus_validation_af3_map import SEARCH_FIELDS
 from benchmarks.saureus_validation_evidence import MUTATION_FIELDS, exact_mutation_evidence, matched_analysis
 
 
@@ -137,9 +137,41 @@ def test_af3_protein_coverage_includes_edges_outside_review(tmp_path):
     assert report["reviewed_export_coverage"]["unique_inputs"] == 1
     assert not list(run.rglob("*.af3-input.tar.gz"))
 
-    assert cli.main(stage_args("prepare-af3-map", tmp_path, run, *options, "--gene-pair")) == 0
-    job_count = len(rows(run / "af3-map/af3_jobs.tsv"))
-    assert job_count == report["reviewed_export_coverage"]["unique_inputs"]
+    out = run / "af3-map"
+    assert cli.main(stage_args("prepare-af3-map", tmp_path, run)) == 0
+    assert not (out / "protein_pairs.fasta").exists()
+    assert not list(out.glob("inputs/*.json"))
+
+    args = stage_args("prepare-af3-map", tmp_path, run, *options, "--gene-pair")
+    assert cli.main(args) == 0
+    jobs = rows(out / "af3_jobs.tsv")
+    assert len(jobs) == report["reviewed_export_coverage"]["unique_inputs"]
+    job = jobs[0]
+    fasta = out / "protein_pairs.fasta"
+    input_json = out / job["input_json"]
+    data = json.loads(input_json.read_text())
+    expected = ""
+    for chain in data["sequences"]:
+        protein = chain["protein"]
+        chain_id = protein["id"]
+        digest = job[f"protein_sha256_{chain_id.lower()}"]
+        expected += f">{data['name']}|chain_{chain_id}|sha256={digest}\n{protein['sequence']}\n"
+    assert fasta.read_text() == expected
+    archive = out / f"{run.name}.af3-input.tar.gz"
+    with tarfile.open(archive) as tar:
+        assert tar.extractfile(f"{run.name}/{job['input_json']}").read() == input_json.read_bytes()
+        assert f"{run.name}/{fasta.name}" not in tar.getnames()
+
+    # A completed bundle from the old layout can gain standalone copies in place.
+    complete = out / "complete.json"
+    original = json.loads(complete.read_text())
+    for path in (fasta, input_json):
+        del original["outputs"][path.relative_to(out).as_posix()]
+        path.unlink()
+    text(complete, json.dumps(original))
+    assert cli.main(args) == 0
+    assert fasta.read_text() == expected
+    assert json.loads(complete.read_text())["outputs"][archive.name] == original["outputs"][archive.name]
 
 
 def test_gene_pair_af3_excludes_unverifiable_isolates(tmp_path):

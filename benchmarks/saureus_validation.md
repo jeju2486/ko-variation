@@ -371,6 +371,10 @@ are resolved reproducibly by protein sequence hash and flagged in the edge repor
 amino-acid pairs across edges share an AF3 job. **af3_jobs.tsv** lists the jobs, and
 **edge_to_job.tsv** preserves the mapping to genes and AF3 chain IDs.
 
+The reviewed export also writes **af3-map/inputs/** and **af3-map/protein_pairs.fasta**
+for local use. The FASTA headers identify the job, chain, and protein sequence checksum.
+Run the same command again to add these files to a verified older export.
+
 Transfer the checksummed **<run-id>.af3-input.tar.gz** from **af3-map** with its **.sha256**
 sidecar. The archive uses relative paths and contains inputs, a job manifest, edge links and
 internal checksums. This stage prepares KOVAR cases for structural follow-up. An enrichment

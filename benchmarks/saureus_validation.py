@@ -17,8 +17,9 @@ from .saureus_validation_evidence import (LITERATURE_ALIAS_COLUMNS, MUTATION_FIE
                                           search_literature, validate_intact)
 from .saureus_validation_mrsa252 import mrsa252_sources, validate_mrsa252
 from .saureus_validation_string import string_sources, validate_string
-from .saureus_validation_af3 import export_af3, rank_candidates
-from .saureus_validation_af3_map import audit_af3_coverage, inventory_sources, prepare_af3_map
+from .saureus_validation_af3_map import (
+    MAP_FASTA, audit_af3_coverage, export_af3, inventory_sources, prepare_af3_map, rank_candidates,
+)
 
 
 def parser():
@@ -350,20 +351,23 @@ def run_stage(args):
                     and previous_arguments == arguments and existing["dependencies"] == parents
                     and existing["inputs"] == stage_input_digests(args, folder, inputs)):
                 check_stage(run, name)
-                print(f"Reusing verified completed stage: {folder}")
-                return
-            if name != "prepare" or not args.replace_pilot:
+                if args.command != "prepare-af3-map" or MAP_FASTA in existing["outputs"]:
+                    print(f"Reusing verified completed stage: {folder}")
+                    return
+                print(f"Adding standalone AF3 inputs to the verified run: {folder}")
+            elif name != "prepare" or not args.replace_pilot:
                 hint = "use --replace-pilot before evidence review, or choose a new run directory" if name == "prepare" else (
                     "use a new run directory")
                 raise ValueError(f"Stage {name} is frozen with different inputs; {hint}")
-            downstream = [run / stage for stage, prerequisites, _ in STAGES.values() if prerequisites]
-            if started := [p.name for p in downstream if p.exists() and any(p.iterdir())]:
-                raise ValueError("Dependent stages already have outputs. Use a separate run directory: "
-                                 + ", ".join(started))
-            print(f"Replacing the prepared panel in {folder} with the allele-resolved pilot", flush=True)
-            marker.unlink()
-            for filename in ("typing_qc.json", "typing_qc.tsv"):
-                (folder / filename).unlink(missing_ok=True)
+            else:
+                downstream = [run / stage for stage, prerequisites, _ in STAGES.values() if prerequisites]
+                if started := [p.name for p in downstream if p.exists() and any(p.iterdir())]:
+                    raise ValueError("Dependent stages already have outputs. Use a separate run directory: "
+                                     + ", ".join(started))
+                print(f"Replacing the prepared panel in {folder} with the allele-resolved pilot", flush=True)
+                marker.unlink()
+                for filename in ("typing_qc.json", "typing_qc.tsv"):
+                    (folder / filename).unlink(missing_ok=True)
         if args.command == "prepare":
             with threadpool_limits(limits=1):
                 prepare(args, folder)
@@ -391,11 +395,12 @@ def run_stage(args):
         elif args.command == "audit-af3-coverage":
             audit_af3_coverage(args, folder)
         elif args.command == "prepare-af3-map":
-            archive = prepare_af3_map(args, folder, inputs)
-            if archive is None:
+            exported = prepare_af3_map(args, folder, inputs)
+            if exported is None:
                 print(f"Map audit written to {folder}")
                 return
-            outputs = (*outputs, archive.name, archive.name + ".sha256")
+            archive, input_paths = exported
+            outputs = (*outputs, MAP_FASTA, *input_paths, archive.name, archive.name + ".sha256")
         save_json(marker, dict(arguments=arguments, dependencies=parents,
                                inputs=stage_input_digests(args, folder, inputs),
                                outputs={path: digest(folder / path) for path in outputs}))
