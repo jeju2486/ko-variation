@@ -17,11 +17,12 @@ from .saureus_validation_pool import (
 SUPPORT_FIELDS = ("gene_a", "gene_b", "u", "v", "u_gene", "v_gene")
 PAIR_FIELDS = ("pair_id", "gene_a", "gene_b")
 WITNESS_QC_FIELDS = ("coding_allele_witnesses", "carriage_witnesses", "intergenic_witnesses",
-                     "unresolved_witnesses", "no_joint_protein_witnesses")
+                     "unresolved_witnesses", "protein_witnesses_checked", "no_joint_protein_witnesses")
 AUDIT_FIELDS = (*PAIR_FIELDS, "saved_witnesses", *WITNESS_QC_FIELDS, "joint_isolates",
-                "joint_protein_pairs", "selected_isolates", "tied_protein_pairs", "status")
+                "joint_protein_pairs", "selected_isolates", "tied_protein_pairs", "status", "selection_mode")
 EDGE_JOB_FIELDS = (*PAIR_FIELDS, "job_name", "chain_a", "chain_b", "protein_sha256_a", "protein_sha256_b",
-                   "joint_isolates", "joint_protein_pairs", "selected_isolates", "tied_protein_pairs")
+                   "joint_isolates", "joint_protein_pairs", "selected_isolates", "tied_protein_pairs",
+                   "selection_mode")
 JOB_FIELDS = ("job_name", "input_json", "protein_sha256_a", "protein_sha256_b", "linked_edges")
 
 
@@ -79,27 +80,36 @@ def supporting_unitigs(path, edges):
     return groups
 
 
-def joint_states(genes, witnesses, loci, isoforms):
+def joint_states(genes, witnesses, loci, isoforms, *, gene_pair=False):
     proteins_by_isolate, counts = {}, Counter()
     for u, v in witnesses:
         left, right = loci[u], loci[v]
         classes = {left["unitig_class"], right["unitig_class"]}
-        if (left["gene"], right["gene"]) != genes or "unresolved" in classes:
+        intergenic = classes & {"intergenic", "intergenic_proximity"}
+        if (left["gene"], right["gene"]) != genes:
             counts["unresolved_witnesses"] += 1
-        elif classes & {"intergenic", "intergenic_proximity"}:
+            continue
+        if "unresolved" in classes:
+            counts["unresolved_witnesses"] += 1
+        elif intergenic:
             counts["intergenic_witnesses"] += 1
         elif "gene_carriage" in classes:
             counts["carriage_witnesses"] += 1
         else:
             counts["coding_allele_witnesses"] += 1
-            a, b = isoforms.get(u, {}), isoforms.get(v, {})
-            joint = {sample: (a[sample][1], b[sample][1])
-                     for sample in a.keys() & b.keys() if a[sample][2] != b[sample][2]}
-            if not joint:
-                counts["no_joint_protein_witnesses"] += 1
-            for sample, sequence_pair in joint.items():
-                if proteins_by_isolate.setdefault(sample, sequence_pair) != sequence_pair:
-                    raise ValueError(f"Conflicting complete protein sequences at {genes} in isolate {sample}")
+        if intergenic:
+            continue
+        a, b = isoforms.get(u, {}), isoforms.get(v, {})
+        if classes != {"coding_allele"} and not (gene_pair and a and b):
+            continue
+        counts["protein_witnesses_checked"] += 1
+        joint = {sample: (a[sample][1], b[sample][1])
+                 for sample in a.keys() & b.keys() if a[sample][2] != b[sample][2]}
+        if not joint:
+            counts["no_joint_protein_witnesses"] += 1
+        for sample, sequence_pair in joint.items():
+            if proteins_by_isolate.setdefault(sample, sequence_pair) != sequence_pair:
+                raise ValueError(f"Conflicting complete protein sequences at {genes} in isolate {sample}")
     return Counter(proteins_by_isolate.values()), counts
 
 
@@ -151,16 +161,18 @@ def prepare_af3_map(args, stage, sources):
                 (row for _, row in sorted(details.items())))
     reason_counts = Counter(reason for row in details.values() for reason in row["reason"].split("|")
                             if row["unitig_class"] == "unresolved" or reason == "map_gene_mismatch")
+    selection_mode = "gene_pair" if args.gene_pair else "resolved_coding_alleles"
+    missing_witness = "no_verified_protein_witness" if args.gene_pair else "no_resolved_coding_allele_pair"
     records, edge_jobs, jobs = [], [], {}
     for genes, witnesses in sorted(groups.items()):
         record = dict(zip(PAIR_FIELDS, (pair_id(genes), *genes)), saved_witnesses=len(witnesses),
-                      status="outside_reviewed_housekeeping_panel")
+                      status="outside_reviewed_housekeeping_panel", selection_mode=selection_mode)
         if genes in eligible:
-            states, counts = joint_states(genes, witnesses, loci, isoforms)
+            states, counts = joint_states(genes, witnesses, loci, isoforms, gene_pair=args.gene_pair)
             record.update({key: counts[key] for key in WITNESS_QC_FIELDS})
             record.update(joint_isolates=sum(states.values()), joint_protein_pairs=len(states))
-            record["status"] = ("no_joint_full_length_proteins" if counts["coding_allele_witnesses"]
-                                else "no_resolved_coding_allele_pair")
+            record["status"] = ("no_joint_full_length_proteins" if counts["protein_witnesses_checked"]
+                                else missing_witness)
             if states:
                 selected_isolates = max(states.values())
                 tied = [proteins for proteins, count in states.items() if count == selected_isolates]
@@ -187,12 +199,13 @@ def prepare_af3_map(args, stage, sources):
                      protein_sha256_b=hashes[1], linked_edges=job_counts[name])
                 for name, (hashes, _) in sorted(jobs.items())]
     write_table(stage / "af3_jobs.tsv", JOB_FIELDS, job_rows)
-    summary.update(edge_status_counts=dict(Counter(r["status"] for r in records)),
+    summary.update(selection_mode=selection_mode, edge_status_counts=dict(Counter(r["status"] for r in records)),
                    unitig_typing_reason_counts=dict(reason_counts.most_common()),
                    min_shared_isolates=args.min_shared_isolates, prepared_edges=len(edge_jobs), jobs=len(jobs),
                    input_sha256={str(path): digest(path) for path in sources})
     save_json(stage / "map_af3_summary.json", summary)
-    print(f"{len(groups)} named edges, {len(edge_jobs)} prepared edges, {len(jobs)} unique AF3 inputs")
+    print(f"{len(groups)} named edges, {len(edge_jobs)} prepared edges, {len(jobs)} unique AF3 inputs"
+          f" ({selection_mode})")
     if reason_counts:
         print("Unitig typing failures (each reason counts affected unitigs): "
               + ", ".join(f"{reason}={count}" for reason, count in reason_counts.most_common()))
@@ -211,6 +224,7 @@ def prepare_af3_map(args, stage, sources):
         write_table(bundle / "edge_to_job.tsv", EDGE_JOB_FIELDS,
                     ({key: row[key] for key in EDGE_JOB_FIELDS} for row in edge_jobs))
         save_json(bundle / "manifest.json", dict(schema_version=1, run_id=args.run_dir.name, jobs=len(jobs),
-                  edges=len(edge_jobs), model_seeds=seeds, dialect="alphafold3", input_version=1))
+                  edges=len(edge_jobs), model_seeds=seeds, dialect="alphafold3", input_version=1,
+                  selection_mode=selection_mode))
         archive = finalize_bundle(stage, bundle, args.run_dir.name)
     return archive

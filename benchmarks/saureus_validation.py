@@ -129,6 +129,8 @@ def parser():
     c.add_argument("--map-html", type=Path, help="Exported KOVAR HTML (default: map.html in --map-dir)")
     c.add_argument("--annotation", type=Path, help="Map's full locus_to_gene.tsv")
     c.add_argument("--housekeeping", type=Path, help="Reviewed housekeeping TSV. Omit for a map-only audit.")
+    c.add_argument("--gene-pair", action="store_true",
+                   help="Use verified same-isolate proteins for gene-pair follow-up without requiring cohort-wide allele typing.")
     c.add_argument("--min-shared-isolates", type=int, default=3,
                    help="Minimum distinct isolates carrying a verified joint protein state")
     c.add_argument("--seeds", type=int, nargs="+", default=[19, 43], metavar="SEED")
@@ -189,6 +191,8 @@ def resolve_paths(args):
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
     if args.command == "prepare-af3-map":
+        if args.gene_pair and args.housekeeping is None:
+            raise ValueError("--gene-pair requires a reviewed --housekeeping TSV")
         if args.housekeeping is not None and not args.housekeeping.is_file():
             raise ValueError(f"--housekeeping needs a completed TSV file, got {args.housekeeping}. "
                              "Check that the shell variable points to the file. Omit the flag for a map audit.")
@@ -331,7 +335,7 @@ def run_stage(args):
         if marker.is_file():
             existing = json.loads(marker.read_text(encoding="utf-8"))
             previous_arguments = existing["arguments"]
-            for field in ("reuse_case_annotation", "protein_only", "pdb", "pdb_sifts", "pdb_review"):
+            for field in ("reuse_case_annotation", "protein_only", "pdb", "pdb_sifts", "pdb_review", "gene_pair"):
                 if field in arguments and field not in previous_arguments and not arguments[field]:
                     previous_arguments[field] = arguments[field]
             if ((name != "prepare" or allele_pilot_prepared(run))

@@ -113,6 +113,45 @@ def stage_args(command, root, run, *extras):
     return [command, "--root", str(root), "--run-dir", str(run), *extras]
 
 
+def test_gene_pair_af3_excludes_unverifiable_isolates(tmp_path):
+    annotation = fixture(tmp_path)
+    map_dir = tmp_path / "kovar_output/saureus/plots/functional_map"
+    text(map_dir / "map.html", '<script id="data" type="application/json">' + json.dumps({
+        "nodes": [dict(gene=gene, annotation_names=gene) for gene in ("alpha", "beta")],
+        "edges": [dict(gene_a="alpha", gene_b="beta", n_locus_pairs=1)],
+    }) + "</script>")
+    panaroo = tmp_path / "panaroo_saureus_output/saureus"
+    presence = panaroo / "gene_presence_absence_roary.csv"
+    text(presence, presence.read_text().replace("alpha,s00_alpha,", "alpha,s00_alpha;s00_alpha_copy,"))
+    gene_data = panaroo / "gene_data.csv"
+    text(gene_data, gene_data.read_text().replace("s01,s01_alpha,s01_alpha,MA,ATGGCATAA",
+                                                  "s01,s01_alpha,s01_alpha,MG,ATGGGTTAA"))
+    approved = tsv(tmp_path / "housekeeping.tsv", ("gene", "function", "compartment", "citation"),
+                   [dict(gene=g, function="central_metabolism", compartment="cytosol", citation="synthetic")
+                    for g in ("alpha", "beta")])
+    run = tmp_path / "structural-validation"
+    args = stage_args("prepare-af3-map", tmp_path, run, "--annotation", str(annotation),
+                      "--housekeeping", str(approved))
+    out = run / "af3-map"
+    assert cli.main(args) == 0
+    assert rows(out / "edge_qc.tsv")[0]["status"] == "no_resolved_coding_allele_pair"
+
+    assert cli.main([*args, "--gene-pair"]) == 0
+    edge = rows(out / "edge_qc.tsv")[0]
+    assert edge["status"] == "below_min_shared_isolates"
+    assert edge["joint_isolates"] == edge["selected_isolates"] == "1"
+    assert edge["unresolved_witnesses"] == edge["protein_witnesses_checked"] == "1"
+
+    assert cli.main([*args, "--gene-pair", "--min-shared-isolates", "1"]) == 0
+    job = rows(out / "edge_to_job.tsv")[0]
+    assert job["selection_mode"] == "gene_pair"
+    with tarfile.open(out / f"{run.name}.af3-input.tar.gz") as tar:
+        manifest = json.load(tar.extractfile(f"{run.name}/manifest.json"))
+        assert manifest["selection_mode"] == "gene_pair" and manifest["jobs"] == 1
+        data = json.load(tar.extractfile(f"{run.name}/inputs/{job['job_name']}.json"))
+        assert {chain["protein"]["sequence"] for chain in data["sequences"]} == {"MA", "MF"}
+
+
 @pytest.mark.parametrize("has_manifest", [True, False])
 def test_staged_validation_and_relocatable_af3_export(tmp_path, monkeypatch, has_manifest):
     project = tmp_path / "project"

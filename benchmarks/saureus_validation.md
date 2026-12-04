@@ -331,7 +331,7 @@ kv prepare-af3-map --housekeeping benchmark_inputs/housekeeping.tsv
 
 The first command writes **af3-map/map_unitig_pairs.tsv.gz** and **edge_qc.tsv**. The second
 uses the same paths and also prepares AF3 inputs for reviewed, same-compartment housekeeping
-pairs. Both genes must have a resolved coding-allele witness. A full-length protein is taken
+pairs. Both genes must have a resolved coding-allele witness by default. A full-length protein is taken
 from a unique complete CDS that contains the supporting unitig in the relevant isolate.
 Carriage, intergenic and unresolved witnesses are recorded separately in **unitig_typing.tsv**
 for the reviewed genes. Several unitig pairs can support one protein pair in an isolate.
@@ -341,6 +341,14 @@ If no pairs pass locus typing, use the `reason` column and the carrier counts in
 **unitig_typing.tsv**. The summary prints counts per affected unitig, and a unitig can
 have several reasons. **edge_qc.tsv** counts supporting unitig pairs, so one unresolved
 unitig can account for several rejected witnesses.
+
+For gene-pair structural follow-up, add **--gene-pair**. This mode can use a coding
+unitig that fails cohort-wide allele typing if its protein is verifiable in an individual
+isolate. Both unitigs must occur in the same isolate and each must match a unique,
+complete CDS in its assigned cluster in that isolate. Isolates with multiple features,
+a missing matching CDS or incomplete translations cannot support the selected pair.
+The reviewed housekeeping panel and the minimum joint isolate count apply in both
+modes. The manifest and **edge_to_job.tsv** label this analysis **gene_pair**.
 
 The selected input is the most frequent observed joint protein pair, supported by at least
 three distinct isolates by default. Change this with **--min-shared-isolates**. Equal counts
