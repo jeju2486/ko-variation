@@ -188,8 +188,12 @@ def resolve_paths(args):
         raise ValueError("--max-hits must be between 1 and 1000")
     if args.command == "rank-candidates" and args.limit < 1:
         raise ValueError("Shortlist limit must be positive")
-    if args.command == "prepare-af3-map" and args.min_shared_isolates < 1:
-        raise ValueError("--min-shared-isolates must be positive")
+    if args.command == "prepare-af3-map":
+        if args.housekeeping is not None and not args.housekeeping.is_file():
+            raise ValueError(f"--housekeeping needs a completed TSV file, got {args.housekeeping}. "
+                             "Check that the shell variable points to the file. Omit the flag for a map audit.")
+        if args.min_shared_isolates < 1:
+            raise ValueError("--min-shared-isolates must be positive")
     if args.command == "validate-intact":
         if args.preview and (args.intact_review or args.pdb_review):
             raise ValueError("Use --preview to generate the review files before passing reviewed decisions")

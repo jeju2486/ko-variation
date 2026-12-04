@@ -30,6 +30,8 @@ def inventory_sources(args):
     args.map_support = args.map_dir / "gene_pair_support.tsv.gz"
     paths = [args.map_html, args.map_support]
     if args.housekeeping:
+        if not reviewed_housekeeping(args.housekeeping):
+            raise ValueError(f"No reviewed genes in {args.housekeeping}. The templates command only creates a header.")
         args.annotation = args.annotation or args.map_dir / "annotation/locus_to_gene.tsv"
         args.work, args.fasta, args.unitigs, args.panaroo, args.gene_data = prepare_inputs(args)
         paths.extend((args.housekeeping, args.annotation, args.fasta, args.unitigs, args.panaroo, args.gene_data,
