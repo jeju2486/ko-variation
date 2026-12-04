@@ -27,6 +27,9 @@ from threadpoolctl import threadpool_limits
 
 TYPED_UNITIG_CLASSES = {"gene_carriage", "coding_allele", "intergenic"}
 DNA_COMPLEMENT = str.maketrans("ACGT", "TGCA")
+TYPING_COUNT_FIELDS = ("unitig_carriers", "cluster_carriers", "present_without_cluster",
+                       "present_without_exact_cds", "exact_cds_without_unitig", "missing_cds",
+                       "multicopy", "unitig_present_missing_or_multicopy")
 
 
 def table(path, required=(), delimiter="\t"):
@@ -436,7 +439,8 @@ def read_locus_annotations(mapping, wanted):
     return result
 
 
-def type_loci(wanted, annotations, patterns, unitigs, panaroo, gene_data, targets, members, proteins):
+def type_loci(wanted, annotations, patterns, unitigs, panaroo, gene_data, targets, members, proteins,
+              *, diagnostics=None):
     new_genes = {row["gene"] for row in annotations.values()} - members.keys()
     if new_genes:
         additions = panaroo_members(panaroo, set(patterns.samples), new_genes)
@@ -447,6 +451,9 @@ def type_loci(wanted, annotations, patterns, unitigs, panaroo, gene_data, target
     for locus in wanted - loci.keys():
         loci[locus] = dict(unitig=locus, gene="", unitig_class="unresolved",
                            label="", product="", target={}, hits=[])
+    if diagnostics is not None:
+        diagnostics.update((i, typing_detail(i, row, patterns, sequences, members, proteins, {}))
+                           for i, row in loci.items())
     return loci, isoforms
 
 
@@ -1183,9 +1190,7 @@ def audit_typing(run, prepare_manifest):
             typing_reasons.update(case_reasons)
 
     fields = ("pair_id", "witness", "tried_in_prepare", "eligible_witness", "endpoint", "expected_gene",
-              "unitig", "gene", "unitig_class", "reason", "unitig_carriers", "cluster_carriers",
-              "present_without_cluster", "present_without_exact_cds", "exact_cds_without_unitig",
-              "missing_cds", "multicopy", "unitig_present_missing_or_multicopy")
+              "unitig", "gene", "unitig_class", "reason", *TYPING_COUNT_FIELDS)
     qc = list(table(stage / "matching_qc.tsv", ("proposed", "comparable", "distal_comparable", "retained")))
     outcome = dict(selected_case_gene_pairs=len(selected), typed_among_tried_witnesses=typed_first,
                    typed_among_all_saved_witnesses=typed_any, prepared_typed_case_gene_pairs=summary["typed_case_gene_pairs"],

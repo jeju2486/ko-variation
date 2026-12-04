@@ -9,8 +9,8 @@ from ko_variation.discovery_store import digest, write_gzip
 
 from .saureus_validation_af3 import finalize_bundle, job_json, positive_seed_list, reviewed_housekeeping
 from .saureus_validation_pool import (
-    Patterns, first_file, pair_id, pair_key, prepare_inputs, protein_hash, read_locus_annotations,
-    save_json, table, type_loci, unique, write_table,
+    TYPING_COUNT_FIELDS, Patterns, first_file, pair_id, pair_key, prepare_inputs, protein_hash,
+    read_locus_annotations, save_json, table, type_loci, unique, write_table,
 )
 
 
@@ -117,23 +117,40 @@ def prepare_af3_map(args, stage, sources):
     eligible = {genes: group for genes, group in groups.items() if set(genes) <= allowed.keys()
                 and allowed[genes[0]]["compartment"] == allowed[genes[1]]["compartment"]}
     summary["reviewed_same_compartment_edges"] = len(eligible)
-    loci, isoforms = {}, {}
+    loci, isoforms, details = {}, {}, {}
     if eligible:
         patterns = Patterns(args.work, args.results)
-        wanted = {u for witnesses in eligible.values() for pair in witnesses for u in pair}
+        expected_genes = defaultdict(set)
+        for genes, witnesses in eligible.items():
+            for pair in witnesses:
+                for unitig, gene in zip(pair, genes):
+                    expected_genes[unitig].add(gene)
+        wanted = set(expected_genes)
         if any(u >= len(patterns.pids) or patterns.pids[u] < 0 for u in wanted):
             raise ValueError("Map unitig IDs are incompatible with the discovery checkpoint")
-        annotations = read_locus_annotations(args.annotation, wanted)
+        map_annotations = read_locus_annotations(args.annotation, wanted)
         eligible_genes = {gene for genes in eligible for gene in genes}
-        annotations = {u: row for u, row in annotations.items() if row["gene"] in eligible_genes}
+        annotations = {u: row for u, row in map_annotations.items() if row["gene"] in eligible_genes}
         try:
             loci, isoforms = type_loci(wanted, annotations, patterns, args.unitigs, args.panaroo,
-                                     args.gene_data, {}, {}, {})
+                                     args.gene_data, {}, {}, {}, diagnostics=details)
         finally:
             patterns.present.cache_clear()
-    write_table(stage / "unitig_typing.tsv", ("unitig", "gene", "unitig_class", "complete_carrier_proteins"),
-                (dict(unitig=u, gene=row["gene"], unitig_class=row["unitig_class"],
-                      complete_carrier_proteins=len(isoforms.get(u, {}))) for u, row in sorted(loci.items())))
+        for unitig, row in details.items():
+            observed = map_annotations.get(unitig, {}).get("gene", "")
+            expected = expected_genes[unitig]
+            row.update(expected_genes="|".join(sorted(expected)), annotation_gene=observed,
+                       complete_carrier_proteins=len(isoforms.get(unitig, {})))
+            if observed and expected != {observed}:
+                mismatch = "map_gene_mismatch"
+                row["reason"] = (f"{mismatch}|{row['reason']}" if row["unitig_class"] == "unresolved"
+                                 and row["reason"] != "no_resolved_mapping" else mismatch)
+    write_table(stage / "unitig_typing.tsv",
+                ("unitig", "gene", "unitig_class", "complete_carrier_proteins", "expected_genes",
+                 "annotation_gene", "reason", *TYPING_COUNT_FIELDS),
+                (row for _, row in sorted(details.items())))
+    reason_counts = Counter(reason for row in details.values() for reason in row["reason"].split("|")
+                            if row["unitig_class"] == "unresolved" or reason == "map_gene_mismatch")
     records, edge_jobs, jobs = [], [], {}
     for genes, witnesses in sorted(groups.items()):
         record = dict(zip(PAIR_FIELDS, (pair_id(genes), *genes)), saved_witnesses=len(witnesses),
@@ -171,10 +188,14 @@ def prepare_af3_map(args, stage, sources):
                 for name, (hashes, _) in sorted(jobs.items())]
     write_table(stage / "af3_jobs.tsv", JOB_FIELDS, job_rows)
     summary.update(edge_status_counts=dict(Counter(r["status"] for r in records)),
+                   unitig_typing_reason_counts=dict(reason_counts.most_common()),
                    min_shared_isolates=args.min_shared_isolates, prepared_edges=len(edge_jobs), jobs=len(jobs),
                    input_sha256={str(path): digest(path) for path in sources})
     save_json(stage / "map_af3_summary.json", summary)
     print(f"{len(groups)} named edges, {len(edge_jobs)} prepared edges, {len(jobs)} unique AF3 inputs")
+    if reason_counts:
+        print("Unitig typing failures (each reason counts affected unitigs): "
+              + ", ".join(f"{reason}={count}" for reason, count in reason_counts.most_common()))
     if not jobs:
         filename = args.run_dir.name + ".af3-input.tar.gz"
         for name in (filename, filename + ".sha256"):

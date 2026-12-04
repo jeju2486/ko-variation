@@ -337,6 +337,11 @@ Carriage, intergenic and unresolved witnesses are recorded separately in **uniti
 for the reviewed genes. Several unitig pairs can support one protein pair in an isolate.
 Each isolate contributes once per edge.
 
+If no pairs pass locus typing, use the `reason` column and the carrier counts in
+**unitig_typing.tsv**. The summary prints counts per affected unitig, and a unitig can
+have several reasons. **edge_qc.tsv** counts supporting unitig pairs, so one unresolved
+unitig can account for several rejected witnesses.
+
 The selected input is the most frequent observed joint protein pair, supported by at least
 three distinct isolates by default. Change this with **--min-shared-isolates**. Equal counts
 are resolved reproducibly by protein sequence hash and flagged in the edge report. Identical
