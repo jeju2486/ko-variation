@@ -2,10 +2,16 @@
 # Portable functional map runner; reuses completed associations/effects.
 set -euo pipefail
 SPECIES="${1:-saureus}"
-case "$SPECIES" in saureus|neisseria|klebsiella) ;; *) echo 'Species: saureus, neisseria, klebsiella' >&2; exit 2;; esac
+case "$SPECIES" in
+  saureus) default_distal_bp=10000 ;;
+  neisseria) default_distal_bp=3000 ;;
+  klebsiella) default_distal_bp=30000 ;;
+  *) echo 'Species: saureus, neisseria, klebsiella' >&2; exit 2 ;;
+esac
+DISTAL_BP="${DISTAL_BP:-$default_distal_bp}"
 ROOT="${ROOT:?Set ROOT to the project directory containing the upstream outputs}"
 REPO="${REPO:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
-# Run names are optional labels, never an inferred execution hostname.
+# Explicit run names take precedence over the historical directory fallback.
 RUN_NAME="${RUN_NAME:-}"
 KOVAR_PYTHON="$(command -v -- "${KOVAR_PYTHON:-python}" || true)"
 [[ -n "$KOVAR_PYTHON" ]] || { echo 'Activate your Python environment or set KOVAR_PYTHON' >&2; exit 1; }
@@ -17,6 +23,13 @@ PYSEER_PYTHON="${PYSEER_PYTHON:-$KOVAR_PYTHON}"
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 SPECIES_OUT="$ROOT/kovar_output/$SPECIES${RUN_NAME:+/$RUN_NAME}"
+if [[ -z "$RUN_NAME" && -z "${RESULTS:-}" ]]; then
+  legacy_out="$SPECIES_OUT/zoo-ardbeg"
+  if [[ ! -s "$SPECIES_OUT/discovery/results/associations.tsv.gz" &&
+        -s "$legacy_out/discovery/results/associations.tsv.gz" ]]; then
+    SPECIES_OUT="$legacy_out"
+  fi
+fi
 RESULTS="${RESULTS:-$SPECIES_OUT/discovery/results}"
 MAP_OUT="${MAP_OUT:-$SPECIES_OUT/plots/functional_map}"
 # A copied run can retain an inaccessible ARC FASTA path in its provenance.
@@ -63,6 +76,7 @@ if [[ -z "${PANAROO:-}" ]]; then
   done
 fi
 echo "Species: $SPECIES; results: $RESULTS; map output: $MAP_OUT"
+echo "Distal cutoff: > $DISTAL_BP bp"
 echo "Panaroo: ${PANAROO:-not found}; Bakta: ${BAKTA:-not used}; recovery GFFs: ${GFF_DIR:-not used}"
 echo "Sample-ID FASTA: ${FASTA:-from discovery run identity}"
 # Report missing source paths instead of silently dropping required arguments.
@@ -83,7 +97,7 @@ if [[ -z "${ANNOTATION:-}" || ( -z "${EGGNOG_ANNOTATIONS:-}" && "${SKIP_FUNCTION
   }
 fi
 args=(--results "$RESULTS" --out "$MAP_OUT" --threads "${THREADS:-4}"
-      --distal-bp "${DISTAL_BP:-10000}" --nearby-bp "${NEARBY_BP:-500}"
+      --distal-bp "$DISTAL_BP" --nearby-bp "${NEARBY_BP:-500}"
       --chunk-rows "${CHUNK_ROWS:-50000}" --seed "${SEED:-42}" --dpi "${DPI:-300}")
 if [[ -n "${ANNOTATION:-}" ]]; then
   args+=(--annotation "$ANNOTATION")

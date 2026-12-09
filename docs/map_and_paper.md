@@ -70,9 +70,14 @@ bash examples/run_functional_map.sh saureus
 
 `ROOT` has no machine-specific default. The conventional discovery input is
 `ROOT/kovar_output/SPECIES/discovery/results`; override `RESULTS` for another
-layout. `RUN_NAME` is optional: an explicit label inserts that subdirectory
-between `SPECIES` and `discovery`/`plots`. The machine that ran discovery is not
-used to select input paths. `MAP_OUT`, `PANAROO`, `BAKTA`, `GFF_DIR`, `UNITIGS` and `FASTA`
+layout. An explicit `RUN_NAME` inserts that subdirectory between `SPECIES` and
+`discovery` or `plots`. If neither override is set and only the historical
+`SPECIES/zoo-ardbeg` directory has an associations file, the runner reads from
+and writes plots under that directory. The runner defaults to 10 kb for
+`saureus`, 3 kb for `neisseria`, and 30 kb for `klebsiella`. Override the map
+cutoff with `DISTAL_BP`. The discovery output must already classify a pair as
+`DISTAL` for the map to include it.
+`MAP_OUT`, `PANAROO`, `BAKTA`, `GFF_DIR`, `UNITIGS` and `FASTA`
 override inputs/outputs. The runner prefers original Bakta inputs, then retained
 Panaroo GFFs, under the species's upstream output. It selects an existing
 `ROOT/pyseer_annotation_env/bin/python` unless `PYSEER_PYTHON` overrides it.
