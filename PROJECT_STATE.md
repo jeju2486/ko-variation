@@ -7,6 +7,15 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- [Position-aware discovery](docs/loci.md) is a separate experimental
+  development command. It splits observed copies using flanking context,
+  preserves missingness, tests callable subsets and uses per-assembly
+  physical gaps with a single-observation proximity veto. Provisional
+  associations are reported separately. Dense fits and exhaustive search
+  are defaults. The two-column tree fit is opt-in. Synthetic agreement checks
+  do not establish cohort-scale speed, locus accuracy or power. Existing
+  discovery and its checkpoints remain independent.
+
 - The supplementary S. aureus workflow compares gene-pair functional evidence
   from frozen STRING channels on well-localised coding-allele cases and matched
   distal controls. The primary endpoint uses non-transferred experimental or

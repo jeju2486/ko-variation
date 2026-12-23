@@ -14,6 +14,10 @@ def main(argv=None):
     if arguments == ["--version"]:
         print(f"KO-Variation {__version__}")
         return 0
+    if arguments and arguments[0] == "loci":
+        guard_blas_environment(default_threads=1)
+        from .loci import main as loci
+        return loci(arguments[1:])
     if arguments and arguments[0] == "discover":
         arguments.pop(0)
     if any(a == "--pairs" or a.startswith("--pairs=") for a in arguments):

@@ -8,6 +8,22 @@ outside the checkout, retaining identities, sample selections, checkpoints,
 comparison tables and figure source data. Numerical and candidate universes must
 match before comparing recovery percentages.
 
+## Locus validation
+
+With the development checkout installed using `.[loci,tree]`, run
+`python benchmarks/locus_validation.py --samples 600 --pairs 24 --seed 811`.
+The script compares warm dense and tree PQL effects for prespecified synthetic
+pairs with shared ancestry and alternating missingness. It reports fit failures,
+fallbacks, sign disagreements and coefficient differences. The score decisions
+use the prespecified pairs as their family. A separate set of 512 pairs checks
+batched circular gaps, coverage and all four distance classes against a scalar
+scan. Its timings exclude placement and file I/O. Neither comparison measures
+end-to-end speed against the graph workflow or establishes power.
+
+Run `python -m unittest discover -s tests -p test_loci.py` for synthetic
+placement, missingness, full-pipeline and resume cases. See the
+[workflow guide](../docs/loci.md) for assumptions and output definitions.
+
 | Priority | Purpose | Programs |
 |---|---|---|
 | Essential | Dense versus tree nulls: convergence, score agreement, runtime and cache size | tree_null_benchmark.py |

@@ -3,6 +3,7 @@ import contextlib
 import io
 import unittest
 from unittest.mock import patch
+from ko_variation import __version__
 from ko_variation.cli import main
 
 class CommandLineContractTests(unittest.TestCase):
@@ -10,7 +11,7 @@ class CommandLineContractTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(main(["--version"]), 0)
-        self.assertEqual(output.getvalue().strip(), "KO-Variation 0.9.2")
+        self.assertEqual(output.getvalue().strip(), f"KO-Variation {__version__}")
 
     def test_discover_alias_forwards_arguments(self):
         with patch("ko_variation.discovery.main", return_value=0) as discover:

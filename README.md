@@ -6,6 +6,10 @@ unique-pattern reuse, a global tree-PC coarse screen, hierarchical search and
 adaptive significance bounds. The output describes covariation; it does not
 establish causality or biological epistasis.
 
+The experimental [position-aware workflow](docs/loci.md) adds
+`ko-variation loci` for resolving repeated sequences, retaining missing calls,
+measuring physical gaps in assemblies and displaying signed effects.
+
 ## Install
 
 From this release checkout, using Python 3.10 or newer:
