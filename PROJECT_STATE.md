@@ -7,6 +7,17 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- The [three-tool development workflow](docs/three_tools.md) uses a versioned
+  dataset and separate commands for reconstruction, calculation and display.
+  Panaroo family tables and exact CDS placements provide neighbourhoods.
+  One-sided matches are allowed. Consensus-only assignments contribute calls
+  without supplying physical gaps. A single DISTAL category retains coverage.
+  Inspect the original and reconstructed pattern counts and validate locus
+  recovery under fragmentation before scaling up. Existing version and
+  discovery checkpoint identities are unchanged.
+- Future project only — DBG cleaner. It has no dependency or implementation
+  in the three KOVAR commands.
+
 - [Position-aware discovery](docs/loci.md) is a separate experimental
   development command. It splits observed copies using flanking context,
   preserves missingness, tests callable subsets and uses per-assembly

@@ -6,9 +6,18 @@ unique-pattern reuse, a global tree-PC coarse screen, hierarchical search and
 adaptive significance bounds. The output describes covariation; it does not
 establish causality or biological epistasis.
 
-The experimental [position-aware workflow](docs/loci.md) adds
-`ko-variation loci` for resolving repeated sequences, retaining missing calls,
-measuring physical gaps in assemblies and displaying signed effects.
+The experimental [three-tool workflow](docs/three_tools.md) separates
+Panaroo-based locus reconstruction, statistical analysis and offline display.
+Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
+
+| Command | Inputs | Main output |
+|---|---|---|
+| `kovar-reconstruct` | Unitigs, A/C FASTA, Panaroo directory, assemblies | Reusable locus calls and observed placements |
+| `kovar-calculate` | Reconstructed dataset and tree | Distal associations, physical evidence and signed effects |
+| `kovar-visualise` | Reconstructed dataset and calculation results | Interactive matrix and regional views |
+
+The earlier [integrated locus experiment](docs/loci.md) remains available
+through `ko-variation loci`. Use separate output directories for each workflow.
 
 ## Install
 

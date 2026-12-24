@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KOVAR · Distal covariation</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:3vw;max-width:1340px;background:#f5f6f2;color:#162f37;
+font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #bfd0cf}
+b{color:#13685c}h1{font-size:clamp(24px,3.7vw,44px);font-weight:590;letter-spacing:-.04em;margin:.4em 0}
+h2{font-size:16px;margin:0 0 .7em}main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:3vw;margin-top:1.5em}
+section{background:white;border:1px solid #d7dfdc;padding:18px;border-radius:10px;margin-bottom:14px}
+canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;cursor:crosshair;touch-action:manipulation}
+figure{margin:0}small,p{color:#48626b;font-size:14px}p{margin:.6em 0}label{font-weight:600;font-size:14px}
+select,button{font:inherit;border:1px solid #aebfbb;border-radius:6px;background:white;padding:7px;color:inherit;cursor:pointer}
+select{width:100%;margin:6px 0}button{font-size:14px}#legend{height:12px;border-radius:4px;margin-top:12px}
+#scale{display:flex;justify-content:space-between;font-size:13px}#info{white-space:pre-line;line-height:1.7}
+#range{display:block;overflow-wrap:anywhere;font-size:13px}#axes{margin:0 0 8px}
+@media(max-width:760px){main{display:flex;flex-direction:column}header{flex-wrap:wrap}section{padding:12px}}
+</style>
+<header><b>KOVAR &nbsp; / &nbsp; GENOMIC MATRIX</b><small id="cutoff"></small></header>
+<h1>Distal covariation</h1><div id="summary"></div>
+<main><figure><p id="axes"></p><canvas id="view" aria-label="Signed effects ordered by pangenome rank"></canvas>
+<small>Ranks increase downwards and to the right. Each pair is mirrored when both orientations fall in view.</small></figure>
+<aside><section><label for="metric">Display</label>
+<select id="metric"><option value="3">Mean signed β</option><option value="4">Largest |β|, with sign</option>
+<option value="2">Fitted pairs per bin</option></select>
+<div id="legend"></div><div id="scale"></div><p>Grey indicates no fitted pair. Opposite signs can cancel in a mean.</p>
+<button id="save">Save matrix PNG</button></section>
+<section><h2>Inspect a bin</h2><div id="info">Hover over the matrix. Click to pin a bin and click again to release it.</div>
+<p>Use this rank range with the visualisation command to inspect a smaller region.</p><code id="range"></code></section>
+<section><h2>Interpretation</h2><p>β is the fitted log-odds coefficient. The largest absolute effect identifies a pair for inspection. It does not establish direct interaction.</p>
+<p>Unknown or unchecked positions can hide proximity. Axis order summarises gene neighbourhoods. Distances come from measured physical gaps.</p></section></aside></main>
+<script>
+"use strict";
+const meta = /*META*/, tiles = [/*TILES*/];
+const el = id => document.getElementById(id), canvas=el("view"), ctx=canvas.getContext("2d");
+const W=canvas.width=meta.width,H=canvas.height=meta.height, lookup=new Map();
+for(const t of tiles) lookup.set(t[0]*W+t[1],t);
+const fmt=v=>v.toLocaleString("en-US",{maximumSignificantDigits:4});
+el("cutoff").textContent="Minimum observed gap > "+meta.distal_bp.toLocaleString()+" bp";
+const amount=(n,label)=>n.toLocaleString()+" "+label+(n===1?"":"s");
+el("summary").textContent=amount(meta.fits,"fitted pair")+" · "+amount(meta.failed,"failed fit")+" in view";
+el("axes").textContent="Row ranks "+meta.rows[0]+"–"+(meta.rows[1]-1)+"   /   Column ranks "+meta.columns[0]+"–"+(meta.columns[1]-1);
+function draw(){
+  const m=Number(el("metric").value);
+  let limit=0;
+  for(const t of tiles)limit=Math.max(limit,Math.abs(t[m]));
+  limit=limit||1;
+  el("legend").style.background=m===2?"linear-gradient(90deg,#fffaf2,#13685c)":"linear-gradient(90deg,#175b9a,#fffaf2,#b52d1f)";
+  el("scale").innerHTML="<span>"+(m===2?"0":fmt(-limit))+"</span><span>"+(m===2?"log scale":"0")+"</span><span>"+fmt(limit)+"</span>";
+  ctx.fillStyle="#d9e1e1";ctx.fillRect(0,0,W,H);
+  for(const t of tiles){
+    const end=m===2?[19,104,92]:t[m]<0?[23,91,154]:[181,45,31];
+    const f=m===2?Math.log1p(t[m])/Math.log1p(limit):Math.abs(t[m])/limit;
+    ctx.fillStyle="rgb("+[255,250,242].map((v,i)=>Math.round(v+(end[i]-v)*f)).join(",")+")";
+    ctx.fillRect(t[1],t[0],1,1);
+  }
+}
+function span(bounds,i,n){
+  const at=x=>bounds[0]+Math.ceil(x*(bounds[1]-bounds[0])/n);
+  return at(i)+":"+at(i+1);
+}
+function inspect(e){
+  const box=canvas.getBoundingClientRect();
+  const i=Math.min(H-1,Math.floor((e.clientY-box.top)*H/box.height));
+  const j=Math.min(W-1,Math.floor((e.clientX-box.left)*W/box.width));
+  const t=lookup.get(i*W+j);
+  el("range").textContent="--region "+span(meta.rows,i,H)+","+span(meta.columns,j,W);
+  el("info").textContent=t? amount(t[2],"fitted pair")+"\nMean β "+fmt(t[3])+
+    "\nLargest |β| pair\nPredictor locus "+t[5]+" → response "+t[6]+"\nβ "+fmt(t[4])+
+    " · "+t[7].toLocaleString()+" bp\n"+t[8]+" measured · "+t[9]+" unknown\n"+t[10]+" unchecked":"No fitted pairs";
+}
+let pinned=false;
+canvas.onpointermove=e=>{if(!pinned)inspect(e)};
+canvas.onclick=e=>{pinned=!pinned;inspect(e);canvas.style.outline=pinned?"2px solid #13685c":""};
+el("metric").onchange=draw;
+el("save").onclick=()=>{const a=document.createElement("a");a.href=canvas.toDataURL();a.download="kovar-matrix.png";a.click()};
+draw();
+</script></html>
