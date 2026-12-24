@@ -110,6 +110,34 @@ class Reconstruction(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 visualise.main(["--input", str(data), "--results", str(results), "--out", str(plot)])
 
+    def test_subset_manifest_and_panaroo_identifier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = example(root, dict(a="ABXCD", b="ABCD"))
+            manifest = root/"assembly.tsv"
+            manifest.write_text("sample\tassembly\tcomplete\tcircular\n"
+                                "a\tassemblies/a.fa\t\t\nb\tassemblies/b.fa\tyes\t ctg0 \n"
+                                "extra\tunused.fna\t0\t\n")
+            data = root/"pan"/"gene_data.csv"
+            with data.open() as f:
+                rows = list(csv.reader(f))
+            with data.open("w", newline="") as f:
+                csv.writer(f).writerows([r[:2]+r[3:] for r in rows])
+            with gzip.open(root/"units.gz", "wb") as f:
+                f.write((root/"unitigs").read_bytes())
+            args[3] = str(root/"units.gz")
+            out = root/"out"
+            out.mkdir()
+            (out/"run.log").write_text("running")
+            reconstruct.main(args+["--out", str(out)])
+            self.assertNotIn("run.log", json.loads((out/"manifest.json").read_text())["products"])
+            self.assertEqual([r["complete"] for r in read(out/"samples.tsv.gz")], ["0","1"])
+            self.assertTrue(any(r["circular"]=="1" for r in read(out/"contigs.tsv.gz")))
+            with manifest.open("a") as f:
+                f.write("a\tsecond.fa\t0\t\n")
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                reconstruct.sources(manifest, ["a","b"])
+
     def test_population_not_max_copy_number(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

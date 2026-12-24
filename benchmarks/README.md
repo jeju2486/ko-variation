@@ -16,13 +16,14 @@ The script compares warm dense and tree PQL effects for prespecified synthetic
 pairs with shared ancestry and alternating missingness. It reports fit failures,
 fallbacks, sign disagreements and coefficient differences. The score decisions
 use the prespecified pairs as their family. A separate set of 512 pairs checks
-batched circular gaps, coverage and all four distance classes against a scalar
+batched circular gaps, coverage and all three distance classes against a scalar
 scan. Its timings exclude placement and file I/O. Neither comparison measures
 end-to-end speed against the graph workflow or establishes power.
 
 Run `python -m unittest discover -s tests -p test_loci.py` for synthetic
-placement, missingness, full-pipeline and resume cases. See the
-[workflow guide](../docs/loci.md) for assumptions and output definitions.
+geometry and masked-model tests. Run the `test*workflow.py` tests for
+reconstruction, full-pipeline and resume cases. See the
+[workflow guide](../docs/three_tools.md) for assumptions and output definitions.
 
 | Priority | Purpose | Programs |
 |---|---|---|

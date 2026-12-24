@@ -1,9 +1,9 @@
-# KOVAR development workflow
+# KOVAR 0.9.6 workflow
 
 The three commands exchange files through a versioned dataset (`kovar-loci-1`).
 They can run on separate machines. Reconstruction is experimental. Check the
-assignment diagnostics before starting a large search. Existing `discover` and
-`loci` commands and their run directories remain separate.
+assignment diagnostics before starting a large search. The graph-based
+`discover` command still has its own inputs and run directories.
 
 See [bounded search, neighbour estimates and indexed views](accelerated_loci.md)
 for the accelerated workflow, new output fields and validation limits. Existing
@@ -38,7 +38,7 @@ kovar-reconstruct \
 python -m json.tool reconstructed/reconstruction_summary.json
 ```
 
-The output must start empty. To continue an interrupted run, repeat the command
+Start in a fresh directory. Redirected `.log` files and desktop metadata are ignored. To continue an interrupted run, repeat the command
 with `--resume`. Matching completed samples are reused and cohort-wide assignment
 is rebuilt. A completed dataset is verified on resume. Keep all files together.
 
@@ -46,15 +46,15 @@ is rebuilt. A completed dataset is verified on resume. Keep all files together.
 
 - The original sample-labelled A/C FASTA must keep its original columns.
   A means absence and C means presence. The first token of each header is the
-  unique sample ID. FASTA and assembly files may be gzipped.
+  unique sample ID. FASTA, unitig catalogue and assembly files may be gzipped.
 - The unitig catalogue contains consecutive zero-based IDs and ACGT sequences,
   separated by whitespace. Each original column corresponds to one ID. Supply
   each sequence only once across both orientations.
 - The Panaroo directory must contain `gene_presence_absence.csv` and
   `gene_data.csv` from the same analysis. The former supplies sample-specific
   gene family membership. The latter supplies annotation IDs and coding DNA.
-  The standard Panaroo columns `gff_file`, `annotation_id`, `clustering_id` and
-  `dna_sequence` are required. Sample names must match exactly. Other Panaroo
+  Supply `gff_file`, `dna_sequence` and at least one of `annotation_id` or
+  `clustering_id`. Sample names must match exactly. Other Panaroo
   samples do not contribute to the reconstruction. Either core or pan alignment
   mode works. The command derives neighbourhoods from physically placed family
   members. It does not read alignment columns or assume every path through the
@@ -66,6 +66,9 @@ is rebuilt. A completed dataset is verified on resume. Keep all files together.
   explicit mapping.
 
 To provide a mapping, pass a TSV instead of a directory to `--assemblies`.
+A cohort subset can use a larger manifest. Every requested sample must occur
+once. A blank `complete` field means draft. The values `0/1`, `false/true`
+and `no/yes` are accepted.
 Paths are absolute or relative to the TSV. A dash explicitly leaves an isolate
 unchecked. Optional columns `complete` (0 by default) and `circular` (comma-separated
 contig IDs) specify independent properties.
@@ -161,6 +164,11 @@ kovar-calculate \
   --input reconstructed --tree rooted.nwk \
   --distal-bp 10000 --threads 4 --out results
 ```
+
+Tool 2 verifies checksums for the inputs its selected path reads. With the
+placement index it can skip the large occurrence catalogue. The full dataset
+is still checked by reconstruction on resume. Tool 3 can display a matrix
+without the optional locus annotation table.
 
 Use a rooted Newick tree with branch lengths for every sample. The statistical
 engine requires at least four samples. Default MAF is 0.05 among callable

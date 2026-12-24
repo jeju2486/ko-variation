@@ -15,9 +15,11 @@ def main(argv=None):
         print(f"KO-Variation {__version__}")
         return 0
     if arguments and arguments[0] == "loci":
-        guard_blas_environment(default_threads=1)
-        from .loci import main as loci
-        return loci(arguments[1:])
+        raise SystemExit(
+            "The integrated loci experiment was retired in 0.9.6. Run kovar-reconstruct, "
+            "kovar-calculate and kovar-visualise in separate directories. See docs/three_tools.md. "
+            "For historical runs use commit 29c336b in a separate checkout."
+        )
     if arguments and arguments[0] == "discover":
         arguments.pop(0)
     if any(a == "--pairs" or a.startswith("--pairs=") for a in arguments):

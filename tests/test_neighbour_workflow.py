@@ -3,6 +3,7 @@ from collections import Counter
 import csv
 import gzip
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -215,6 +216,20 @@ class Neighbours(unittest.TestCase):
             inferred = (((X[u]==1)&(chrom[u]<0))|((X[v]==1)&(chrom[v]<0))).sum(1)
             np.testing.assert_array_equal([r[-1] for r in fast], inferred)
 
+    def test_calculation_checks_only_consumed_inputs(self):
+        from ko_variation.dataset import calculation_dataset
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = example(Path(tmp))
+            (folder/"loci.tsv.gz").unlink()
+            (folder/"occurrences.bin").unlink()
+            (folder/"similar_loci.npy").write_bytes(b"invalid")
+            calculation_dataset(folder, False)
+            with self.assertRaisesRegex(ValueError, "similar_loci"):
+                calculation_dataset(folder, True)
+            (folder/"placed_start.npy").write_bytes(b"invalid")
+            with self.assertRaisesRegex(ValueError, "placed_start"):
+                calculation_dataset(folder, False)
+
     def test_bounded_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -242,11 +257,14 @@ class Neighbours(unittest.TestCase):
             self.assertEqual(pairs(fast), b)
             self.assertEqual(json.loads((fast/"calculation_summary.json").read_text())["new_fits"],0)
             view = ["--input", str(folder), "--results", str(fast), "--bins", "5"]
-            index = ["--index", str(root/"tiles.sqlite")]
+            index = ["--index", str(root/"overview"/"tiles.sqlite")]
             visualise.main(view+index+["--out", str(root/"overview")])
             self.assertTrue((root/"overview"/"regions.tsv.gz").exists())
             zoom = ["--region","6:15,0:15"]
             visualise.main(view+zoom+["--out",str(root/"plain")])
+            export = fast/"associations.tsv.gz"
+            stamp = export.stat().st_mtime_ns+2_000_000_000
+            os.utime(export, ns=(stamp,stamp))
             with patch("ko_variation.matrix_index.stream", side_effect=AssertionError("rescanned")):
                 visualise.main(view+index+zoom+["--out",str(root/"indexed")])
             for file in ("bins.tsv.gz", "regions.tsv.gz"):

@@ -131,11 +131,12 @@ qualifying groups can change.
 ## Regional views
 
 `--bins` sets the maximum resolution per axis from 1 to 768. The optional
-`--index` path must be outside the view output. Building it costs an extra
+`--index` file can live beside a view, with its own filename. Building it costs an extra
 pass and disk space proportional to distal rows. Reuse the same SQLite file
 to query 256-rank tiles without rereading all associations. Creation verifies
 the export digest. Reuse checks the saved digest identity, size and modification
-time. Use a fresh index after re-export or to reverify the source contents.
+time. A timestamp-only change triggers a digest check, so a byte-identical
+copy remains usable. Use a fresh index if the export content changes.
 
 The HTML displays signed effects, positive and negative counts, numbers of
 neighbour estimates and mean measured isolate counts. Inspect a bin for the

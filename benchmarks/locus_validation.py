@@ -53,8 +53,7 @@ def distance_check(n, pairs, seed):
                 delta = (start[u,j]-start[v,j]) % circumference
                 gap = max(0, min(delta-sizes[v], circumference-delta-sizes[u]))
                 shortest = gap if shortest is None else min(shortest, gap)
-        state = ("UNRESOLVED" if shortest is None else "LOCAL" if shortest <= cutoff
-                 else "PROVISIONALLY_DISTAL" if unknown+unchecked else "DISTAL")
+        state = ("UNRESOLVED" if shortest is None else "LOCAL" if shortest <= cutoff else "DISTAL")
         return state, shortest, both, measured, unknown, unchecked, missing
 
     u = np.arange(0, 2*pairs, 2)

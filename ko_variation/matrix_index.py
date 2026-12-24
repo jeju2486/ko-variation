@@ -62,8 +62,11 @@ def select(args, summary, rank, rows, cols):
             return
         build(index, path, rank, identity)
     with closing(sqlite3.connect(index.resolve().as_uri()+"?mode=ro", uri=True)) as db:
-        if db.execute("SELECT value FROM identity").fetchone() != (identity,):
-            raise ValueError("Association export changed or incompatible index. Use a new index path.")
+        stored, = db.execute("SELECT value FROM identity").fetchone()
+        if stored != identity:
+            # A transfer or touch can change mtime without changing the exported bytes.
+            if json.loads(stored)[:-1] != json.loads(identity)[:-1] or digest(path) != summary["associations_digest"]:
+                raise ValueError("Association export changed or incompatible index. Use a new index path.")
         for flipped, (x,y) in enumerate(((rows,cols),(cols,rows))):
             if flipped and rows == cols:
                 break

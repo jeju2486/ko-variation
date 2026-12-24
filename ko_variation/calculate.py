@@ -19,7 +19,7 @@ from threadpoolctl import threadpool_limits
 
 from . import locus_models as models
 from . import locus_index, bounded_loci
-from .dataset import dataset, file_rows, fingerprints, output_dir, read_json
+from .dataset import version_option, calculation_dataset, file_rows, fingerprints, output_dir, read_json
 from .discovery_execution import batches, bounded_map, process_pool
 from .discovery_store import atomic_json, connect, digest, write_gzip
 from .kinship import build_tree_covariance
@@ -53,7 +53,7 @@ def prepare(args, manifest, work):
     np.save(work/"covariance.npy", build_tree_covariance(args.tree, samples).K)
     info = models.index_patterns(work, args.out, samples, args.min_maf)
     if args.search == "bounded" or args.effect_backend == "neighbour":
-        bounded_loci.prepare(args.input, work)
+        bounded_loci.prepare(args.input, work, "similar_loci.npy" in manifest["products"])
     paths = [*work.glob("*.npy"), work/"complete.fa"]
     atomic_json(ready, dict(counts=info, files={p.name: digest(p) for p in paths}))
     return info
@@ -83,7 +83,7 @@ def scan(args, work, info, db, pool):
                 complete_decisions=complete.get("counts_by_final_decision", {}))
 
 
-def measure(folder, work, db):
+def measure(folder, work, db, indexed=None):
     """Stream measurements once. A consensus assignment never provides a measured gap."""
     calls = np.load(work/"calls.npy", mmap_mode="r")
     patterns = np.load(work/"patterns.npy", mmap_mode="r")
@@ -91,7 +91,9 @@ def measure(folder, work, db):
     circles = np.load(folder/"circles.npy")
     with gzip.open(folder/"samples.tsv.gz", "rt", encoding="utf8") as stream:
         skipped = np.array([int(r["unchecked"]) for r in csv.DictReader(stream, delimiter="\t")], dtype=bool)
-    if (folder/"placed.bin").exists():
+    if indexed is None:
+        indexed = (folder/"placed.bin").exists()
+    if indexed:
         query = locus_index.indexed_gaps(folder, calls.shape, lengths, circles, skipped)
         for chunk, batch in enumerate(batches(expanded(work, db, patterns), 512), 1):
             u, v = np.array([pair[:2] for pair in batch]).T
@@ -223,7 +225,7 @@ def run(args, manifest, identity):
             else:
                 summary = scan(args, work, info, db, pool)
                 searched = time.monotonic()
-                write_gzip(evidence_path, COLUMNS, measure(args.input, work, db))
+                write_gzip(evidence_path, COLUMNS, measure(args.input, work, db, "placed.bin" in manifest["products"]))
                 atomic_json(stage, dict(summary=summary, digest=digest(evidence_path)))
                 for name in ("start.tmp", "contig.tmp"):
                     (work/name).unlink(missing_ok=True)
@@ -241,6 +243,7 @@ def run(args, manifest, identity):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
+    version_option(p)
     for key in ("input", "tree", "out"):
         p.add_argument("--"+key, type=Path, required=True)
     p.add_argument("--min-maf", type=float, default=.05)
@@ -266,7 +269,7 @@ def main(argv=None):
         from .tree_null import compiled_contrasts
         if compiled_contrasts is None:
             p.error("Install the tree extra for compiled tree calculations")
-    manifest = dataset(args.input)
+    manifest = calculation_dataset(args.input, args.search == "bounded" or args.effect_backend == "neighbour")
     if len(manifest["samples"]) < 4:
         p.error("At least four samples required")
     settings = {k: v for k, v in vars(args).items() if k not in

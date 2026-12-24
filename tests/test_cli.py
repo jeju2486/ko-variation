@@ -23,6 +23,19 @@ class CommandLineContractTests(unittest.TestCase):
             main(["--help"])
             discover.assert_called_once_with(["--help"])
 
+    def test_retired_loci_points_to_three_tools(self):
+        with self.assertRaisesRegex(SystemExit, "kovar-reconstruct.*kovar-calculate.*kovar-visualise"):
+            main(["loci", "--help"])
+
+    def test_three_tool_versions(self):
+        from ko_variation import reconstruct, calculate, visualise
+        for module in (reconstruct, calculate, visualise):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stop:
+                module.main(["--version"])
+            self.assertEqual(stop.exception.code, 0)
+            self.assertEqual(output.getvalue().strip(), __version__)
+
     def test_retired_pair_scanner_is_explicit(self):
         with self.assertRaisesRegex(SystemExit, "v0.8.3"):
             main(["--pairs", "old.tsv"])

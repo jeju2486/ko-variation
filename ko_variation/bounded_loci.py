@@ -14,11 +14,11 @@ from .locus_index import POPCOUNT, pattern_order
 BUCKET = 32
 
 
-def prepare(folder, work):
+def prepare(folder, work, indexed=True):
     ids = np.load(work/"patterns.npy")
     calls = np.load(work/"calls.npy", mmap_mode="r")
     path = folder/"similar_loci.npy"
-    loci = np.load(path) if path.exists() else pattern_order(folder, calls.shape)
+    loci = np.load(path) if indexed else pattern_order(folder, calls.shape)
     order = ids[loci]
     order = order[order >= 0]
     if not np.array_equal(np.sort(order), np.arange(ids.max()+1)):

@@ -17,21 +17,22 @@ import numpy as np
 from . import locus_calls as lc
 from . import neighbourhood as nh
 from . import locus_index
-from .dataset import SCHEMA, OCCURRENCE, EVIDENCE, fingerprints, output_dir, read_json, dataset
+from .dataset import (EVIDENCE, OCCURRENCE, SCHEMA, dataset, fingerprints, incidental,
+                      output_dir, read_json, version_option)
 from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, records, write_gzip
 
 
 def sources(path, samples):
     if path.is_file():
-        found = lc.manifest(path)
+        found = lc.manifest(path, set(samples))
     else:
         found = {}
         expected = set(samples)
         for file in sorted(path.rglob("*")):
             if not file.is_file():
                 continue
-            name = file.name.removesuffix(".gz")
+            name = file.stem if file.suffix.lower() == ".gz" else file.name
             stem, _, ext = name.rpartition(".")
             if ext.lower() not in ("fna", "fa", "fasta") or stem not in expected:
                 continue
@@ -291,6 +292,7 @@ def emit(out, samples, inputs, original, sequences, gathered):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    version_option(parser)
     for key in ("fasta", "unitigs", "panaroo", "assemblies", "out"):
         parser.add_argument("--"+key, required=True, type=Path)
     parser.add_argument("--threads", type=int, default=1)
@@ -340,7 +342,7 @@ def main(argv=None):
         summary["original_unfiltered"] = original_counts
         summary["seconds_this_invocation"] = time.monotonic()-started
         products = [p for p in out.iterdir() if p.is_file() and not p.name.startswith(".")
-                    and p.name not in ("manifest.json", "reconstruction_summary.json")]
+                    and p.name not in ("manifest.json", "reconstruction_summary.json") and not incidental(p)]
         summary["data_bytes"] = sum(p.stat().st_size for p in products)
         atomic_json(out / "reconstruction_summary.json", summary)
         products.append(out / "reconstruction_summary.json")

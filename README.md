@@ -1,4 +1,4 @@
-# KOVAR
+# KOVAR 0.9.6
 
 KOVAR identifies associations between binary pangenome features after adjustment
 for a phylogeny-derived sample covariance. Direct unitig discovery combines
@@ -16,8 +16,11 @@ Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
 | `kovar-calculate` | Reconstructed dataset and tree | Distal associations, physical evidence and signed effects |
 | `kovar-visualise` | Reconstructed dataset and calculation results | Interactive matrix and regional views |
 
-The earlier [integrated locus experiment](docs/loci.md) remains available
-through `ko-variation loci`. Use separate output directories for each workflow.
+For [bounded scoring, neighbour estimates and indexed views](docs/accelerated_loci.md),
+use the three commands above. Each accepts `--version`. The former
+`ko-variation loci` experiment was retired in 0.9.6. Historical runs can be
+reproduced from commit `29c336b` in a separate checkout. Keep those result
+directories separate from this workflow.
 
 ## Install
 
@@ -30,11 +33,11 @@ python -m pip install -e '.[network,phenotype]'
 ko-variation --version
 ```
 
-Development version 0.9.5 adds tiled pair search for the optional tree-null
+The separate graph discovery command supports tiled pair search for the tree-null
 backend. Install `.[tree]` and use `--null-backend tree` with the default
 PC-screened hierarchy to enable it. Dense fitting remains the default.
 
-## Discover covariation
+## Direct graph discovery
 
 ```bash
 ko-variation discover \

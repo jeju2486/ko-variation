@@ -13,18 +13,22 @@ def prepare_genes(folder, samples, work):
     families = defaultdict(dict)
     with (folder / "gene_presence_absence.csv").open(encoding="utf-8-sig", newline="") as handle:
         rows = csv.reader(handle)
-        header = next(rows)
-        if header[0] != "Gene" or len(header) != len(set(header)):
+        header = [h.strip() for h in next(rows, [])]
+        headings = Counter(header)
+        if not header or header[0] != "Gene" or any(headings[s] > 1 for s in samples):
             raise ValueError("Invalid Panaroo Gene column or duplicate sample headings")
         absent = set(samples).difference(header)
         if absent:
             raise ValueError(f"Unmatched Panaroo samples: {sorted(absent)[:5]}")
         cols = [(i, families[s]) for i, s in enumerate(header) if s in index]
         for row in rows:
+            if not row or not any(row):
+                continue
             if len(row) != len(header) or not row[0]:
                 raise ValueError(f"Invalid Panaroo family row {rows.line_num}")
             for i, lookup in cols:
                 for aid in row[i].split(";"):
+                    aid = aid.strip()
                     if aid and lookup.setdefault(aid, row[0]) != row[0]:
                         raise ValueError(f"Ambiguous annotation ID {aid} in {header[i]}")
 
@@ -34,17 +38,27 @@ def prepare_genes(folder, samples, work):
     try:
         with (folder / "gene_data.csv").open(encoding="utf-8-sig", newline="") as handle:
             rows = csv.reader(handle)
-            header = next(rows)
-            cols = [header.index(k) for k in ("gff_file", "annotation_id", "clustering_id", "dna_sequence")]
+            header = [h.strip() for h in next(rows, [])]
+            fields = [k for k in ("annotation_id", "clustering_id") if k in header]
+            if not fields or not {"gff_file", "dna_sequence"}.issubset(header):
+                raise ValueError("Panaroo gene_data.csv requires gff_file, dna_sequence and an annotation or clustering ID")
+            columns = [header.index(k) for k in ("gff_file", "dna_sequence", *fields)]
+            required = max(columns)
             for row in rows:
-                sample, aid, cid, dna = (row[i] for i in cols)
+                if not row:
+                    continue
+                sample = row[columns[0]].strip() if len(row) > columns[0] else ""
                 if sample not in index:
                     continue
+                if len(row) <= required:
+                    raise ValueError(f"Incomplete Panaroo gene data row {rows.line_num}")
+                dna = row[columns[1]].strip()
+                ids = [row[i].strip() for i in columns[2:] if row[i].strip()]
                 lookup = families[sample]
-                name = lookup.get(aid) or lookup.get(cid)
+                name = next((lookup[aid] for aid in ids if aid in lookup), None)
                 if not name:
                     # Panaroo adds QC suffixes in the non-Roary table.
-                    name = next((lookup[aid+s] for s in ("_len", "_pseudo", "_len_pseudo", "_stop")
+                    name = next((lookup[aid+s] for aid in ids for s in ("_len", "_pseudo", "_len_pseudo", "_stop")
                                  if aid+s in lookup), None)
                 if not name or not dna or not set(dna.upper()) <= DNA:
                     continue

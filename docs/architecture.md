@@ -1,11 +1,14 @@
 # Package architecture
 
-One discovery pipeline plus optional downstream workflows. Main runs do not
-import benchmarks or diagnostic programs.
+KOVAR 0.9.6 includes the three-tool assembly workflow, direct graph discovery
+and optional downstream tools. Benchmarks run separately.
 
 | Stage | Modules |
 |---|---|
-| Discovery stages and restart | `discovery.py`, `null_identity.py` |
+| Assembly reconstruction | `reconstruct.py`, `neighbourhood.py`, `locus_calls.py`, `locus_index.py`, `dataset.py` |
+| Assembly-based scoring and effects | `calculate.py`, `locus_models.py`, `bounded_loci.py`, `local_fit.py`, `neighbour_effect.py`, `locus_tree.py`, `locus_results.py` |
+| Indexed matrix | `visualise.py`, `matrix_index.py` |
+| Graph discovery stages and restart | `discovery.py`, `null_identity.py` |
 | Input preparation, unique patterns and SQLite state | `discovery_store.py`, `kinship.py` |
 | Hierarchy, eligibility and pair traversal | `discovery_search.py`, `coarse_screen.py` |
 | Worker scheduling and resource limits | `discovery_execution.py`, `memory_budget.py` |
@@ -15,8 +18,8 @@ import benchmarks or diagnostic programs.
 
 Tree-null caches store per-response vectors and small fixed-effect matrices;
 the tree and covariance are shared. Exact tree contrasts replace per-response
-spectral work. Dense nulls retain their spectral bounds. Selected distal beta
-fits retain the full dense alternative model.
+spectral work. Dense nulls retain their spectral bounds. Direct discovery retains full alternative fits. The three-tool workflow
+also supports [audited approximations](accelerated_loci.md).
 
 The coordinator schedules both prefit and search. Score workers use the null
 cache directly. The cache does not start workers or import the search.

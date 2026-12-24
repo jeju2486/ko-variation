@@ -1,4 +1,4 @@
-# Unitig discovery in KOVAR 0.9.5
+# Unitig discovery in KOVAR 0.9.6
 
 Development execution revision **`tiled-tree-2`**.
 

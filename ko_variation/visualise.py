@@ -10,9 +10,13 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import label, find_objects
 
-from .dataset import dataset, read_json
+from .dataset import dataset, read_json, version_option
 from .matrix_index import select
 from .discovery_store import digest, write_gzip, atomic_json
+
+
+VIEW_FILES = {"matrix.html", "bins.tsv.gz", "regions.tsv.gz", "visualisation.json"}
+VIEW_FILES.update({name + ".partial" for name in VIEW_FILES})
 
 
 def region(text, n):
@@ -24,7 +28,7 @@ def region(text, n):
     return spans
 
 
-def render(args, n, summary):
+def render(args, n, summary, annotations):
     rows, cols = region(args.region, n)
     rank = np.empty(n, dtype=int)
     with gzip.open(args.input/"genomic_order.tsv.gz", "rt") as handle:
@@ -72,7 +76,7 @@ def render(args, n, summary):
     # Components are descriptive, resolution-dependent and include mirrored bins.
     components, regions = label(count > 0)
     families = {}
-    if (args.input/"loci.tsv.gz").exists():
+    if annotations:
         wanted = set(detail[count > 0, :2].ravel())
         with gzip.open(args.input/"loci.tsv.gz", "rt", encoding="utf8") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
@@ -88,8 +92,8 @@ def render(args, n, summary):
                    *provenance[i,j], *(families.get(k,"") for k in detail[i,j,:2]))
 
     args.out.mkdir(parents=True, exist_ok=True)
-    if any(args.out.iterdir()):
-        raise ValueError("Use an empty visualisation directory")
+    if any((args.out/name).exists() for name in VIEW_FILES):
+        raise ValueError("View products already exist. Choose another output directory.")
     write_gzip(args.out/"bins.tsv.gz", ["row", "column", "count", "mean_beta", "peak_beta",
                "peak_predictor", "peak_response", "min_gap_bp", "measured", "unknown", "unchecked",
                "positive", "negative", "approximate", "mean_measured", "region", "peak_method",
@@ -115,6 +119,7 @@ def render(args, n, summary):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
+    version_option(p)
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--region", help="Zero-based row and column ranges, e.g. 0:300,500:900 (ends excluded)")
@@ -123,15 +128,17 @@ def main(argv=None):
     args = p.parse_args(argv)
     if not 1 <= args.bins <= 768:
         p.error("--bins must be between 1 and 768")
-    if args.index and args.out.resolve() in args.index.resolve().parents:
-        p.error("Use a shared index path outside the view directory")
+    if args.index and args.index.resolve().parent == args.out.resolve():
+        if args.index.name.lower() in VIEW_FILES:
+            p.error("Choose an index filename separate from the view products")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] != digest(args.input/"manifest.json"):
         raise ValueError("Results do not match the reconstructed dataset")
-    if "loci.tsv.gz" in info["products"]:
+    annotations = "loci.tsv.gz" in info["products"] and (args.input/"loci.tsv.gz").is_file()
+    if annotations:
         dataset(args.input, ["loci.tsv.gz"])
-    render(args, info["loci"], summary)
+    render(args, info["loci"], summary, annotations)
     return 0
 
 

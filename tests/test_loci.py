@@ -1,8 +1,5 @@
 """Synthetic ground truth for coordinate-aware KOVAR discovery."""
-import csv
-import gzip
 from importlib.util import find_spec
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,14 +7,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ko_variation import cli, glmm, kinship, locus_calls as lc
+from ko_variation import glmm, kinship, locus_calls as lc
 from ko_variation.locus_models import Models
 from ko_variation.locus_results import evidence
-
-
-def table(path):
-    with gzip.open(path, "rt", newline="") as stream:
-        return list(csv.DictReader(stream, delimiter="\t"))
 
 
 class LocusTests(unittest.TestCase):
@@ -63,14 +55,6 @@ class LocusTests(unittest.TestCase):
             self.assertAlmostEqual(accelerated[2], direct[2], places=5)
             del models
 
-    def test_extend_both_arms_and_reject_discordance(self):
-        templates = [("TGAA", "ACCA"), ("TGAC", "ACCT")]
-        self.assertEqual(lc.distinguish(("TGAC", "ACCT"), templates), 1)
-        self.assertIsNone(lc.distinguish(("TGA", "ACC"), templates))
-        self.assertIsNone(lc.distinguish(("TGAA", "ACCT"), templates))
-        self.assertIsNone(lc.distinguish(("TGAA", "ACCA"), [templates[0], ("TG", "A")]))
-        self.assertIsNone(lc.distinguish(("TGAA", "ACCA"), [templates[0]]*2))
-
     def test_zero_depth_subset_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -82,13 +66,6 @@ class LocusTests(unittest.TestCase):
             self.assertEqual(models.score((1, 0, 1, 1, 1.))[5], [(0, 1, "ZERO_TREE_DEPTH")])
             self.assertEqual(models.effect((0, 1))[3], "ZERO_TREE_DEPTH")
             del models
-
-    def test_reverse_and_circular_context(self):
-        a = np.array([(0, 0, 4, False), (0, 1, 4, True), (0, 2, 10, False)], dtype=lc.HIT)
-        forward = "AGCTAACGCCAT"
-        dna = [forward, lc.reverse_complement(forward), forward[6:] + forward[:6]]
-        for hit in a:
-            self.assertEqual(lc.context(hit, dna, [False, False, True], 4, 4), ("TCGA", "CCAT"))
 
     def test_geometry(self):
         a = np.array([[1]*6, [1]*6, [1]*6, [1]*6, [1]*6, [1]*6, [-1]*6])
@@ -102,14 +79,14 @@ class LocusTests(unittest.TestCase):
         rows = measure()
         self.assertEqual(rows[0][:2], ("LOCAL", 0))  # wraps through origin
         self.assertEqual(rows[1][:2], ("DISTAL", 40))
-        self.assertEqual(rows[2], ("PROVISIONALLY_DISTAL", 40, 6, 4, 1, 1, 0))
+        self.assertEqual(rows[2], ("DISTAL", 40, 6, 4, 1, 1, 0))
         self.assertEqual(rows[3][:2], ("UNRESOLVED", None))
         self.assertEqual(rows[4][:2], ("LOCAL", 5))  # one isolate at cutoff
         self.assertEqual(rows[5][:2], ("UNRESOLVED", None))
         s[3, 0] = 6
         self.assertEqual(measure()[2][:2], ("LOCAL", 0))  # overrides unknown and unchecked
         a[2, 1] = -1
-        self.assertEqual(measure()[1], ("PROVISIONALLY_DISTAL", 40, 5, 5, 1, 0, 1))
+        self.assertEqual(measure()[1], ("DISTAL", 40, 5, 5, 1, 0, 1))
 
     def test_masked_model_matches_explicit_subset(self):
         rng = np.random.default_rng(712)
@@ -140,101 +117,7 @@ class LocusTests(unittest.TestCase):
             self.assertAlmostEqual(models.effect((u,v))[2], direct.beta[1], places=6)
             del models
 
-
-@unittest.skipUnless(find_spec("ahocorasick") and find_spec("PIL"), "Install .[loci]")
-class LocusPipelineTests(unittest.TestCase):
-    def fixture(self, root):
-        seq = ["ACGTGATC", "CTGTTGCT", "CAGGTCGA", "TTAACCAC"]
-        (root/"catalogue").write_text("".join(f"{i} {s}\n" for i,s in enumerate(seq)))
-        manifest = ["sample\tassembly\tcomplete\n"]
-        fasta, tips = [], []
-        for i in range(96):
-            x, y = i < 48, i < 40 or 48 <= i < 56
-            name = f"s{i}"
-            tips.append(f"{name}:1")
-            fasta.append(f">{name}\n" + "".join("C" if v else "A" for v in [x,x,y,1]) + "\n")
-            manifest.append(f"{name}\t{name}.fa\t1\n")
-            a, b, c, d = seq
-            bases = (a if x else "") + ("T"*30 if i else "") + (c if y else "")
-            bases += "T"*30 + (b if x else "") + "T"*30
-            if x:
-                bases += ("GAAA" if i == 4 else "AAAA") + d + "AAAA" + "T"*30
-            bases += "CAAA" + d + "AAAC"
-            if i == 7:
-                bases = lc.reverse_complement(bases)
-            (root / f"{name}.fa").write_text(">ctg\n"+bases+"\n")
-        (root/"calls.fa").write_text("".join(fasta))
-        (root/"samples.tsv").write_text("".join(manifest))
-        (root/"tree").write_text("("+",".join(tips)+");")
-        return ["loci", "--fasta", str(root/"calls.fa"), "--assemblies", str(root/"samples.tsv"),
-                "--unitigs", str(root/"catalogue"), "--tree", str(root/"tree"), "--out",
-                str(root/"output"), "--distal-bp", "10", "--min-cell-count", "4"]
-
-    def test_full_run_resume_and_identity(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            args = self.fixture(root)
-            out = root/"output"
-            self.assertEqual(cli.main(args+["--prepare-only"]), 0)
-            calls = table(out/"calls.tsv.gz")
-            self.assertEqual(len(calls), 5)
-            self.assertEqual([calls[3][n] for n in ("s0","s4","s7","s60")], ["1","NA","1","0"])
-            self.assertEqual(cli.main(args+["--resume","--threads","2"]), 0)
-            rows = table(out/"associations.tsv.gz")
-            by_pair = {(int(r["predictor_locus"]), int(r["response_locus"])):r for r in rows}
-            self.assertEqual(by_pair[0,2]["distance_status"], "LOCAL")
-            self.assertEqual(by_pair[0,2]["beta"], "")
-            self.assertEqual(by_pair[1,2]["distance_status"], "DISTAL")
-            self.assertGreater(float(by_pair[1,2]["beta"]), 0.)
-            self.assertEqual(by_pair[2,3]["distance_status"], "PROVISIONALLY_DISTAL")
-            self.assertEqual(by_pair[2,3]["unknown"], "1")
-            self.assertEqual(by_pair[2,3]["beta_status"], "OK")
-            self.assertIn("data:image/png", (out/"matrix.html").read_text(encoding="utf-8"))
-            summary = json.loads((out/"loci_summary.json").read_text())
-            self.assertEqual(summary["bonferroni_tests"], 3)
-            self.assertEqual(summary["incomplete_pairs"], 2)
-            self.assertEqual(summary["distinct_effect_attempts"], 2)
-            self.assertEqual(cli.main(args+["--resume"]), 0)
-            self.assertEqual(table(out/"associations.tsv.gz"), rows)
-            with self.assertRaisesRegex(ValueError, "identical inputs"):
-                cli.main(args+["--resume", "--flank-bp", "12"])
-            with self.assertRaisesRegex(ValueError, "new output"):
-                cli.main(args)
-            (root/"s0.fa").write_text(">ctg\nAAAA")
-            with self.assertRaisesRegex(ValueError, "identical inputs"):
-                cli.main(args+["--resume"])
-
-    def test_unchecked_coverage_and_unresolvable_duplicates(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            args = self.fixture(root)
-            path = root/"samples.tsv"
-            path.write_text(path.read_text().replace("s0.fa\t1", "-\t0"))
-            cli.main(args+["--prepare-only","--flank-bp","2"])
-            out = root/"output"
-            calls = table(out/"calls.tsv.gz")
-            self.assertEqual(calls[1]["s0"], "1")
-            self.assertEqual(calls[3]["s0"], "NA")
-            self.assertEqual(calls[3]["s1"], "NA")
-            self.assertEqual(calls[4]["s1"], "NA")
-            self.assertEqual(np.load(out/".loci_work/contig.npy")[1,0], lc.UNCHECKED)
-
-    @unittest.skipUnless(find_spec("numba"), "Install .[tree]")
-    def test_compiled_tree_and_hierarchy(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            args = self.fixture(root)
-            cli.main(args + ["--null-backend", "tree", "--effect-backend", "tree",
-                             "--search", "hierarchy", "--display-sample", "s7"])
-            out = root/"output"
-            summary = json.loads((out/"loci_summary.json").read_text())
-            self.assertEqual(summary["display_sample"], "s7")
-            self.assertEqual(summary["effect_methods"], {"TREE": 2})
-            self.assertTrue(summary["complete_heuristic"])
-            self.assertTrue(np.load(out/".loci_work/reverse.npy")[3,7])
-            self.assertEqual(summary["distance_counts"],
-                             {"LOCAL":1, "DISTAL":1, "PROVISIONALLY_DISTAL":1})
-
+    @unittest.skipUnless(find_spec("ahocorasick"), "Install .[loci]")
     def test_origin_crossing_palindrome_and_overlap(self):
         with tempfile.TemporaryDirectory() as folder:
             src = Path(folder)/"u"
