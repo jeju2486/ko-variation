@@ -123,7 +123,11 @@ def expanded(work, db, patterns):
     for locus in np.flatnonzero(patterns >= 0):
         members[patterns[locus]].append(int(locus))
     partial = db.execute("SELECT u,v,p,p,p FROM partial_hits ORDER BY v,u")
-    for a, b, p, low, high in chain(complete_hits(work), partial):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='bounded_hits'").fetchone():
+        hits = db.execute("SELECT u,v,p,lo,hi FROM bounded_hits ORDER BY v,u")
+    else:
+        hits = chain(complete_hits(work), partial)
+    for a, b, p, low, high in hits:
         for x, y in product(members[a], members[b]):
             yield x, y, a, b, p, low, high
 

@@ -93,6 +93,10 @@ class Models:
         calls = self.calls = np.load(work / "calls.npy", mmap_mode="r")
         reps = self.reps = np.load(work / "representatives.npy")
         self.complete = np.load(work / "complete.npy")
+        if (work/"sorted_patterns.npy").exists():
+            self.order = np.load(work/"sorted_patterns.npy", mmap_mode="r")
+            self.binary = np.load(work/"binary.npy", mmap_mode="r")
+            self.buckets = np.load(work/"buckets.npy", mmap_mode="r")
         self.partial = np.flatnonzero(~self.complete)
         self.depth = covariance.diagonal().copy()
 
@@ -156,7 +160,7 @@ class Models:
                     hits.append((int(ids[j]), response, float(score.p_score)))
         return response, start, len(ids), sum(map(len, groups.values())), hits, failures
 
-    def effect(self, pair):
+    def effect(self, pair, retained=None):
         u, v = pair
         x, y = self.calls[self.reps[[u, v]]]
         keep = (x >= 0) & (y >= 0)
@@ -180,6 +184,8 @@ class Models:
         value = float(fit.beta[1])
         if fit.n_weights_clipped or not np.isfinite([value, variance]).all() or variance <= 0:
             return u, v, None, "UNSTABLE_EFFECT", method
+        if retained is not None:
+            retained["cache"] = cache
         return u, v, value, "OK", method
 
 
@@ -220,3 +226,13 @@ def scan_partial(db, pool, args, work, threshold):
                 db.executemany("INSERT INTO partial_hits VALUES(?,?,?)", hits)
                 db.executemany("INSERT INTO failures VALUES(?,?,?)", failures)
                 db.execute("INSERT INTO scanned VALUES(?,?,?,?)", (v, first, n, eligible))
+
+
+def bounded_job(job):
+    from .bounded_loci import evaluate
+    return evaluate(_models, job)
+
+
+def neighbour_job(job):
+    from .neighbour_effect import estimate
+    return estimate(_models, job)

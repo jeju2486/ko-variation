@@ -16,6 +16,7 @@ import numpy as np
 
 from . import locus_calls as lc
 from . import neighbourhood as nh
+from . import locus_index
 from .dataset import SCHEMA, OCCURRENCE, EVIDENCE, fingerprints, output_dir, read_json, dataset
 from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, records, write_gzip
@@ -59,6 +60,15 @@ def locate(args, samples, inputs, scratch, cache, sequences, matcher):
         if not circles.issubset(genome):
             raise ValueError(f"Unknown circular contig in {sample}")
         anchors = nh.anchor_positions(scratch / f"genes-{i}", genome, circles)
+        spans = []
+        if args.local_absence:
+            for cid, dna in enumerate(genome.values()):
+                genes = anchors.get(cid, ())
+                for left, right in zip(genes, genes[1:]):
+                    # Require uninterrupted sequence between two nonoverlapping unique CDS.
+                    if (left[1] <= right[0] and right[1] <= len(dna) and
+                            not set(dna[left[0]:right[1]]).difference("ACGT")):
+                        spans.append([left[2], right[2], cid, left[0], right[1]])
         hits = np.fromiter(lc.occurrences(matcher, genome, circles, longest), dtype=lc.HIT)
         codes, contexts, edges = nh.label_hits(hits, sizes, genome, circles, anchors, palindrome)
         rows = np.zeros(len(hits), dtype=OCCURRENCE)
@@ -70,7 +80,7 @@ def locate(args, samples, inputs, scratch, cache, sequences, matcher):
         product = cache / f"{i}.npy"
         np.save(product, rows)
         atomic_json(cache / f"{i}.json", dict(
-            checksum=digest(product), contexts=contexts,
+            checksum=digest(product), contexts=contexts, spans=spans,
             contigs=[(k, len(v), k in circles) for k, v in genome.items()],
             edges=[(k, v) for k, v in edges.items()], genes=gene_counts[sample],
             anchors=sum(map(len, anchors.values())), hits=len(rows)))
@@ -83,10 +93,13 @@ def locate(args, samples, inputs, scratch, cache, sequences, matcher):
 
 
 def gather(cache, out, samples, original, inputs):
+    coverage = {}
     contexts, edges, families = {nh.EMPTY: 0}, Counter(), set()
     contigs, files, offsets, translations, diagnostics = [], [], [], [], []
     for i, sample in enumerate(samples):
         meta = read_json(cache / f"{i}.json")
+        for left, right, cid, lo, hi in meta["spans"]:
+            coverage.setdefault(tuple(sorted((left, right))), {})[i] = (len(contigs)+1+cid, lo, hi)
         path = cache / f"{i}.npy"
         if digest(path) != meta["checksum"]:
             raise ValueError(f"Corrupt placement checkpoint for {sample}")
@@ -114,7 +127,7 @@ def gather(cache, out, samples, original, inputs):
     write_gzip(out / "contexts.tsv.gz", ["id", "family", "left_nearest_first", "right_nearest_first"],
                ((i, c, ",".join(l), ",".join(r)) for (c, l, r), i in contexts.items()))
     np.save(out / "circles.npy", np.array([0]+[c[3] if c[4] else 0 for c in contigs], dtype=np.int64))
-    return files, offsets, translations, list(contexts), nh.family_order(edges, families)
+    return files, offsets, translations, list(contexts), nh.family_order(edges, families), coverage
 
 
 def blocks(files, offsets, translations, width):
@@ -172,6 +185,27 @@ def assign(rows, classify, positive, complete, base):
     return calls, prototypes, inferred
 
 
+def local_absences(calls, prototypes, rows, length, coverage):
+    """Conservative optional zeros for uniquely flanked intergenic slots in drafts."""
+    changed = 0
+    keys = [tuple(sorted((left[0], right[0]))) if not gene and left and right else None
+            for gene, left, right in prototypes]
+    for slot, key in enumerate(keys):
+        if key is None or keys.count(key) != 1:
+            continue
+        for sample, (cid, lo, hi) in coverage.get(key, {}).items():
+            if calls[slot, sample] != -1:
+                continue
+            seen = rows[rows["sample"] == sample]
+            if not len(seen) or (seen["evidence"] != 1).any():
+                continue
+            here = seen["start"][seen["contig"] == cid]
+            if not ((here < hi) & (here+length > lo)).any():
+                calls[slot, sample] = 0
+                changed += 1
+    return changed
+
+
 def pattern_totals(patterns, incomplete):
     count = len(patterns)
     return dict(variable_patterns=count, incomplete_patterns=incomplete,
@@ -189,7 +223,7 @@ def baseline(original):
 
 
 def emit(out, samples, inputs, original, sequences, gathered):
-    files, offsets, translations, contexts, ranks = gathered
+    files, offsets, translations, contexts, ranks, coverage = gathered
     complete = np.array([inputs[s][1] for s in samples])
     counts = Counter()
     evidence = np.zeros(len(EVIDENCE), dtype=np.int64)
@@ -216,6 +250,9 @@ def emit(out, samples, inputs, original, sequences, gathered):
             for j, (lo, hi) in enumerate(zip(cuts, cuts[1:])):
                 u = start+j
                 calls, prototypes, inferred = assign(rows[lo:hi], classify, original[:, u], complete, len(order))
+                if coverage and len(prototypes) > 1:
+                    counts["locally_absent"] += local_absences(
+                        calls, prototypes, rows[lo:hi], len(sequences[u]), coverage)
                 counts["unplaced_consensus_calls"] += int(inferred.sum())
                 counts["split_unitigs"] += int(len(prototypes) > 1)
                 counts["unanchored_unitigs"] += int(prototypes[0] == nh.EMPTY)
@@ -257,6 +294,8 @@ def main(argv=None):
     for key in ("fasta", "unitigs", "panaroo", "assemblies", "out"):
         parser.add_argument("--"+key, required=True, type=Path)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--local-absence", action="store_true",
+                        help="Infer draft intergenic zeros only between intact, unique flanks")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     if args.threads < 1:
@@ -267,11 +306,11 @@ def main(argv=None):
         raise ValueError("Expected unique, nonempty sample IDs")
     inputs = sources(args.assemblies, samples)
     out = args.out.resolve()
-    identity = dict(schema=SCHEMA, fasta=digest(args.fasta), unitigs=digest(args.unitigs),
+    identity = dict(schema=SCHEMA, local_absence=args.local_absence, fasta=digest(args.fasta), unitigs=digest(args.unitigs),
                     panaroo={k: digest(args.panaroo / k) for k in ("gene_data.csv", "gene_presence_absence.csv")},
                     assemblies={s: [digest(p) if p else None, complete, sorted(circles)]
                                 for s, (p, complete, circles) in inputs.items()},
-                    code=fingerprints("dataset", "reconstruct", "neighbourhood", "locus_calls", "discovery_store"),
+                    code=fingerprints("dataset", "reconstruct", "neighbourhood", "locus_calls", "discovery_store", "locus_index"),
                     matcher=version("pyahocorasick"), numpy=np.__version__)
     with output_dir(out, "reconstruction", identity, args.resume):
         if (out / "manifest.json").exists():
@@ -296,6 +335,8 @@ def main(argv=None):
             original_counts = baseline(original)
             print("[reconstruct] resolving population neighbourhoods", flush=True)
             summary = emit(out, samples, inputs, original, sequences, gather(cache, out, samples, original, inputs))
+        print("[reconstruct] indexing placements and similar patterns", flush=True)
+        summary["index"] = locus_index.build(out, (summary["loci"], len(samples)))
         summary["original_unfiltered"] = original_counts
         summary["seconds_this_invocation"] = time.monotonic()-started
         products = [p for p in out.iterdir() if p.is_file() and not p.name.startswith(".")

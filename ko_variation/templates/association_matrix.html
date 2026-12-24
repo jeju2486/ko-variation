@@ -23,12 +23,14 @@ select{width:100%;margin:6px 0}button{font-size:14px}#legend{height:12px;border-
 <small>Ranks increase downwards and to the right. Each pair is mirrored when both orientations fall in view.</small></figure>
 <aside><section><label for="metric">Display</label>
 <select id="metric"><option value="3">Mean signed β</option><option value="4">Largest |β|, with sign</option>
-<option value="2">Fitted pairs per bin</option></select>
-<div id="legend"></div><div id="scale"></div><p>Grey indicates no fitted pair. Opposite signs can cancel in a mean.</p>
+<option value="2">Pairs with estimates</option>
+<option value="11">Positive associations</option><option value="12">Negative associations</option>
+<option value="13">Neighbour estimates</option><option value="14">Mean measured isolates</option></select>
+<div id="legend"></div><div id="scale"></div><p>Grey indicates no estimated pair. Opposite signs can cancel in a mean.</p>
 <button id="save">Save matrix PNG</button></section>
 <section><h2>Inspect a bin</h2><div id="info">Hover over the matrix. Click to pin a bin and click again to release it.</div>
 <p>Use this rank range with the visualisation command to inspect a smaller region.</p><code id="range"></code></section>
-<section><h2>Interpretation</h2><p>β is the fitted log-odds coefficient. The largest absolute effect identifies a pair for inspection. It does not establish direct interaction.</p>
+<section><h2>Interpretation</h2><p>β is the estimated log-odds coefficient. Neighbour estimates share a local working model. Regions connect occupied bins at the selected resolution. The largest absolute effect identifies a pair for inspection. It does not establish direct interaction.</p>
 <p>Unknown or unchecked positions can hide proximity. Axis order summarises gene neighbourhoods. Distances come from measured physical gaps.</p></section></aside></main>
 <script>
 "use strict";
@@ -39,19 +41,20 @@ for(const t of tiles) lookup.set(t[0]*W+t[1],t);
 const fmt=v=>v.toLocaleString("en-US",{maximumSignificantDigits:4});
 el("cutoff").textContent="Minimum observed gap > "+meta.distal_bp.toLocaleString()+" bp";
 const amount=(n,label)=>n.toLocaleString()+" "+label+(n===1?"":"s");
-el("summary").textContent=amount(meta.fits,"fitted pair")+" · "+amount(meta.failed,"failed fit")+" in view";
+el("summary").textContent=amount(meta.fits,"estimated pair")+" · "+amount(meta.failed,"failed fit")+" in view";
 el("axes").textContent="Row ranks "+meta.rows[0]+"–"+(meta.rows[1]-1)+"   /   Column ranks "+meta.columns[0]+"–"+(meta.columns[1]-1);
 function draw(){
   const m=Number(el("metric").value);
+  const unsigned=m!==3 && m!==4;
   let limit=0;
   for(const t of tiles)limit=Math.max(limit,Math.abs(t[m]));
   limit=limit||1;
-  el("legend").style.background=m===2?"linear-gradient(90deg,#fffaf2,#13685c)":"linear-gradient(90deg,#175b9a,#fffaf2,#b52d1f)";
-  el("scale").innerHTML="<span>"+(m===2?"0":fmt(-limit))+"</span><span>"+(m===2?"log scale":"0")+"</span><span>"+fmt(limit)+"</span>";
+  el("legend").style.background=unsigned?"linear-gradient(90deg,#fffaf2,#13685c)":"linear-gradient(90deg,#175b9a,#fffaf2,#b52d1f)";
+  el("scale").innerHTML="<span>"+(unsigned?"0":fmt(-limit))+"</span><span>"+(unsigned?"log scale":"0")+"</span><span>"+fmt(limit)+"</span>";
   ctx.fillStyle="#d9e1e1";ctx.fillRect(0,0,W,H);
   for(const t of tiles){
-    const end=m===2?[19,104,92]:t[m]<0?[23,91,154]:[181,45,31];
-    const f=m===2?Math.log1p(t[m])/Math.log1p(limit):Math.abs(t[m])/limit;
+    const end=unsigned?[19,104,92]:t[m]<0?[23,91,154]:[181,45,31];
+    const f=unsigned?Math.log1p(t[m])/Math.log1p(limit):Math.abs(t[m])/limit;
     ctx.fillStyle="rgb("+[255,250,242].map((v,i)=>Math.round(v+(end[i]-v)*f)).join(",")+")";
     ctx.fillRect(t[1],t[0],1,1);
   }
@@ -66,9 +69,12 @@ function inspect(e){
   const j=Math.min(W-1,Math.floor((e.clientX-box.left)*W/box.width));
   const t=lookup.get(i*W+j);
   el("range").textContent="--region "+span(meta.rows,i,H)+","+span(meta.columns,j,W);
-  el("info").textContent=t? amount(t[2],"fitted pair")+"\nMean β "+fmt(t[3])+
+  el("info").textContent=t? amount(t[2],"pair")+" in region "+t[15]+
+    "\n"+t[11]+" positive · "+t[12]+" negative\n"+t[13]+" neighbour estimates"+"\nMean β "+fmt(t[3])+
     "\nLargest |β| pair\nPredictor locus "+t[5]+" → response "+t[6]+"\nβ "+fmt(t[4])+
-    " · "+t[7].toLocaleString()+" bp\n"+t[8]+" measured · "+t[9]+" unknown\n"+t[10]+" unchecked":"No fitted pairs";
+    " · "+t[7].toLocaleString()+" bp\n"+t[8]+" measured · "+t[9]+" unknown\n"+t[10]+" unchecked\n"+t[16]+
+    (t[17]!==""?" · anchor "+t[17]+" · "+t[18]+" changes":"")+
+    "\n"+(t[19]||"Unassigned")+" / "+(t[20]||"Unassigned"):"No estimates";
 }
 let pinned=false;
 canvas.onpointermove=e=>{if(!pinned)inspect(e)};

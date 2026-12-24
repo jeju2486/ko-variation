@@ -105,6 +105,7 @@ def anchor_positions(path, genome, circles):
 # Nearest first on each side. Empty arms indicate missing evidence.
 EMPTY = ("", (), ())
 SPAN = 3
+EXTENSION = 8
 
 
 def neighbourhoods(genes, length, circular):
@@ -138,7 +139,7 @@ def neighbourhoods(genes, length, circular):
             right += bool(centre)
 
             def arm(start, step):
-                for depth in range(min(SPAN, len(order)-bool(centre))):
+                for depth in range(min(EXTENSION, len(order)-bool(centre))):
                     i = start+step*depth
                     if not circular and not 0 <= i < len(order):
                         break
@@ -186,7 +187,7 @@ def compatible(a, b):
     support = bool(a[0] and a[0] == b[0])
     for left, right in zip(a[1:], b[1:]):
         if left and right:
-            if left[0] not in right and right[0] not in left:
+            if left[0] not in right[:SPAN] and right[0] not in left[:SPAN]:
                 return False
             support = True
     return support
@@ -197,9 +198,18 @@ def extension_agrees(key, candidate):
     for a, b in zip(key[1:], candidate[1:]):
         while a and b and a[0] == b[0]:
             a, b = a[1:], b[1:]
-        if a and b and a[0] not in b and b[0] not in a:
+        if a and b and a[0] not in b[:SPAN] and b[0] not in a[:SPAN]:
             return False
     return True
+
+
+def separated_arms(a, b):
+    """Extend tied inner flanks to their first disagreement, allowing a short insertion."""
+    if not a or not b or a[0] != b[0]:
+        return False
+    while a and b and a[0] == b[0]:
+        a, b = a[1:], b[1:]
+    return bool(a and b and not set(a[:SPAN-1]).intersection(b[:SPAN-1]))
 
 
 def classify(counts):
@@ -223,7 +233,7 @@ def classify(counts):
         # Split otherwise identical immediate neighbourhoods only if the
         # longer flanks give independent conflicting evidence on both sides.
         matches = [g for g in matches if not any(
-            all(len(a) > 1 and len(b) > 1 and a[0] == b[0] and not set(a[1:]).intersection(b[1:])
+            all(separated_arms(a, b)
                 for a, b in zip(key[1:], v[1:])) for v in g)]
         if not matches:
             groups.append([key])

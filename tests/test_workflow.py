@@ -158,6 +158,15 @@ class Reconstruction(unittest.TestCase):
             self.assertEqual([(r["a"], r["b"], r["c"], r["d"]) for r in calls],
                              [("1","1","NA","0"), ("1","NA","1","0")])
 
+    def test_draft_local_absence_requires_intact_flanks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = example(root, dict(a="ABXCDEFXGH", b="ABXCDEFGH", c="ABXCDEF|GH",
+                                      d="ABCDEFGH"), complete=False)
+            reconstruct.main(args+["--out", str(root/"out"), "--local-absence"])
+            calls = read(root/"out"/"presence_absence.tsv.gz")
+            self.assertEqual([(r["b"],r["c"]) for r in calls], [("1","1"), ("0","NA")])
+
     def test_ambiguous_partial_context(self):
         a, b, c = ("", ("B","A"), ("C",)), ("", ("B","A"), ("G",)), ("", ("B",), ())
         prototypes, labels = nh.classify({a: 8, b: 1, c: 1, nh.EMPTY: 1})

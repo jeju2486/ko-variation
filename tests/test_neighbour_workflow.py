@@ -1,0 +1,262 @@
+"""Numerical reference checks for the optional accelerated locus workflow."""
+from collections import Counter
+import csv
+import gzip
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from scipy.special import chdtri
+
+from ko_variation import bounded_loci as bounds, calculate, glmm, locus_index, locus_results
+from ko_variation import neighbour_effect, neighbourhood, reconstruct, visualise
+from ko_variation.dataset import OCCURRENCE, SCHEMA
+from ko_variation.discovery_store import atomic_json, digest, write_gzip
+from ko_variation.local_fit import Projection, sparse_updates
+
+
+def read(path):
+    with gzip.open(path, "rt") as stream:
+        return list(csv.DictReader(stream, delimiter="\t"))
+
+
+def synthetic():
+    n = 192
+    y = (np.arange(n) < n//2).astype(np.int8)
+    x = y.copy()
+    x[65:96] = 0
+    x[96:127] = 1
+    X = np.tile(x, (14, 1))
+    for i in range(1, len(X)):
+        X[i, i] ^= 1
+    X[10:, -1] = -1
+    return np.vstack([X, y])
+
+
+def example(root):
+    folder = root/"loci"
+    folder.mkdir()
+    X = synthetic()
+    width, n = X.shape
+    samples = [f"s{i}" for i in range(n)]
+    (root/"tree").write_text("("+",".join(f"{s}:1" for s in samples)+");")
+    np.packbits(X == 1, axis=1).tofile(folder/"presence.bin")
+    np.packbits(X < 0, axis=1).tofile(folder/"missing.bin")
+    np.save(folder/"circles.npy", [0, 0])
+    np.save(folder/"lengths.npy", np.full(width, 10))
+    write_gzip(folder/"samples.tsv.gz", ["sample","unchecked"], ((s,0) for s in samples))
+    write_gzip(folder/"genomic_order.tsv.gz", ["rank","locus"], ((i,i) for i in range(width)))
+    write_gzip(folder/"loci.tsv.gz", ["locus","family"], ((i, f"g{i}") for i in range(width)))
+    u, s = np.nonzero(X == 1)
+    rows = np.zeros(len(u), dtype=OCCURRENCE)
+    rows["locus"], rows["sample"], rows["contig"], rows["start"], rows["evidence"] = u, s, 1, 50*u, 1
+    rows.tofile(folder/"occurrences.bin")
+    locus_index.build(folder, X.shape)
+    atomic_json(folder/"manifest.json", dict(schema=SCHEMA, samples=samples, loci=width,
+                products={p.name: digest(p) for p in folder.iterdir()}))
+    return folder
+
+
+class Neighbours(unittest.TestCase):
+    def test_sparse_and_bounds(self):
+        rng = np.random.default_rng(23)
+        n = 180
+        y = rng.integers(2, size=n)
+        shared = np.repeat(np.eye(30), 6, axis=0)
+        K = .5*np.eye(n)+.5*shared@shared.T
+        fit, cache = glmm.fit_null_glmm(0, y, K)
+        self.assertTrue(fit.converged)
+        cache["tau"] = .7  # Exercise non-diagonal algebra even for a zero-tau fit.
+        cache["Sinv_C"] = cache["decomp"].solve(cache["C"], .7)
+        cache["M_inv"] = np.linalg.inv(cache["C"].T @ cache["Sinv_C"])
+        a = rng.integers(2, size=n)
+        X = np.tile(a, (20,1))
+        for i in range(len(X)):
+            X[i, :i] ^= 1
+        q = Projection(cache)
+        r = y-cache["mu"]
+        u, v = sparse_updates(q, a, q.apply(a), r, X)
+        expected = glmm.score_predictor_block(X.T, cache, compute_spa_adjustment=False)
+        np.testing.assert_allclose(u, [s.score_u for s in expected], atol=1e-9)
+        np.testing.assert_allclose(v, [s.score_variance for s in expected], atol=1e-9)
+        for i, row in enumerate(expected):
+            lo, hi = bounds.interval(u[0], v[0], i)
+            self.assertLessEqual(lo-1e-9, row.score_z**2)
+            self.assertGreaterEqual(hi+1e-9, row.score_z**2)
+        stats = Counter()
+        for p in [.1, .01, 1e-8]:
+            hits = list(bounds.classify(X, np.arange(len(X)), cache, (p, chdtri(1,p)), stats))
+            self.assertEqual({h[0] for h in hits}, {i for i, s in enumerate(expected) if s.p_score <= p})
+        self.assertGreater(stats["incremental"], 0)
+
+    def test_tree_projection(self):
+        from ko_variation.tree_null import TreeAlgebra, TreeWeights
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)/"tree"
+            tree.write_text("((a:1,b:1):1,(c:1,d:1):1);")
+            algebra = TreeAlgebra.from_newick(tree,list("abcd"),engine="python")
+        weights = np.array([.11,.17,.18,.16])
+        decomp = TreeWeights(weights, algebra)
+        tau = .8
+        inv = np.linalg.inv(np.diag(1/weights)+tau*np.kron(np.eye(2), [[1,.5],[.5,1]]))
+        one = inv @ np.ones((4,1))
+        expected = inv - one @ one.T / one.sum()
+        q = Projection({"decomp": decomp, "tau":tau, "Sinv_C":one})
+        np.testing.assert_allclose(q.apply(np.arange(4)), expected@np.arange(4))
+        idx = np.array([1,3])
+        np.testing.assert_allclose(q.principal(idx), expected[np.ix_(idx,idx)])
+
+    def test_positive_and_negative_bounds(self):
+        X = synthetic()
+        fit, cache = glmm.fit_null_glmm(0, X[-1], np.eye(X.shape[1]))
+        stats = Counter()
+        null = np.tile(np.arange(X.shape[1]) % 2, (8, 1))
+        for i in range(1,len(null)):
+            null[i, i] ^= 1
+        for block in [X[:8], null]:
+            critical = .05, chdtri(1, .05)
+            hits = list(bounds.classify(block, np.arange(8), cache, critical, stats))
+            ref = glmm.score_predictor_block(block.T, cache, compute_spa_adjustment=False)
+            self.assertEqual([i for i,row in enumerate(ref) if row.p_score<=.05], [h[0] for h in hits])
+            for i, _, lo, hi, _ in hits:
+                self.assertLessEqual(lo, ref[i].p_score)
+                self.assertGreaterEqual(hi, ref[i].p_score)
+        self.assertEqual(stats["bounded_positive"], 8)
+        self.assertEqual(stats["bounded_negative"], 8)
+
+    def test_bucket_prepass_against_full_scores(self):
+        from ko_variation.locus_models import Models
+        X = synthetic()
+        block = np.tile(X[0], (32,1))
+        for i in range(1,32):
+            block[i,i] ^= 1
+        Y = np.vstack((block, X[-1], X[-1], X[0]))
+        Y[-2, -1] = -1
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name, data in dict(calls=Y, covariance=np.eye(Y.shape[1]), representatives=np.arange(len(Y)),
+                                   complete=(Y>=0).all(1), patterns=np.arange(len(Y))).items():
+                np.save(work/(name+".npy"), data)
+            np.save(work/"similar_loci.npy", np.arange(len(Y)))
+            bounds.prepare(work, work)
+            m = Models(work)
+            for response in (32,33,34):
+                for threshold in (.05,1e-10):
+                    _,_,stats,hits,errors = bounds.evaluate(m,(response,0,32,5,(threshold,chdtri(1,threshold))))
+                    self.assertEqual(stats["visited"],32)
+                    self.assertEqual(stats["incomplete_pairs"],32 if response==33 else 0)
+                    self.assertFalse(errors)
+                    if response==34:
+                        self.assertEqual(stats["block_ineligible"],32)
+                        self.assertFalse(hits)
+                    else:
+                        self.assertEqual(stats["block_decided"],32)
+                        keep = Y[response]>=0
+                        _, cache = m.null(response, keep.tobytes())
+                        ref = glmm.score_predictor_block(block[:,keep].T, cache, compute_spa_adjustment=False)
+                        self.assertEqual({h[0] for h in hits}, {i for i,s in enumerate(ref) if s.p_score<=threshold})
+            del m
+
+    def test_packed_cells(self):
+        X = np.random.default_rng(86).integers(-1, 2, (80, 53))
+        binary = np.stack([np.packbits(X == i, axis=1) for i in (0,1)], axis=1)
+        for minimum in (0,1,4,20):
+            ok, masks = bounds.eligibility(binary, 0, np.arange(len(X)), minimum)
+            joint = (X >= 0) & (X[0] >= 0)
+            ref = np.minimum.reduce([((X == a) & (X[0] == b)).sum(1)
+                                     for a in (0,1) for b in (0,1)])
+            np.testing.assert_array_equal(ok, (ref >= minimum) & (joint.sum(1)>=4))
+            if ok.any():
+                np.testing.assert_array_equal(masks, np.packbits(joint, axis=1))
+
+    def test_extended_arms(self):
+        a = ("", tuple("ABCDE"), tuple("FGHIJ"))
+        b = ("", tuple("ABCKL"), tuple("FGHMN"))
+        groups, labels = neighbourhood.classify({a: 4, b: 2})
+        self.assertEqual(len(groups), 2)
+        self.assertNotEqual(labels[a][0], labels[b][0])
+
+    def test_local_absence(self):
+        calls = np.array([[-1,-1,-1,-1],[1,1,1,1]])
+        rows = np.zeros(4, dtype=OCCURRENCE)
+        rows["sample"] = np.arange(4)
+        rows["evidence"] = [1,1,2,1]
+        rows["contig"] = [2,1,2,2]
+        rows["start"] = 4
+        coverage = {("A","B"): {i: (1,0,20) for i in range(3)}}
+        self.assertEqual(reconstruct.local_absences(calls, [("",("A",),("B",)), neighbourhood.EMPTY],
+                                                    rows, 5, coverage), 1)
+        self.assertEqual(calls[0].tolist(), [0,-1,-1,-1])
+
+    def test_gap_equivalence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            rng = np.random.default_rng(3)
+            X = rng.integers(-1,2,(25,43))
+            chrom = rng.integers(0,4,X.shape)
+            chrom[X != 1] = 0
+            skipped = np.arange(X.shape[1])%11 == 0
+            chrom[:,skipped] = 0
+            pos = rng.integers(0,100,X.shape)
+            np.save(folder/"placed_contig.npy", chrom)
+            np.save(folder/"placed_start.npy", pos)
+            for name, bits in [("placed",chrom>0),("presence",X==1),("missing",X<0)]:
+                np.packbits(bits,axis=1).tofile(folder/(name+".bin"))
+            chrom[chrom == 0] = -1
+            chrom[:,skipped] = -2
+            sizes, circles = rng.integers(1,40,len(X)), np.array([0,100,0,100])
+            u, v = np.triu_indices(len(X),1)
+            fast = list(locus_index.indexed_gaps(folder,X.shape,sizes,circles,skipped)(u,v))
+            reference = list(locus_results.evidence(X,chrom,pos,sizes,circles,u,v,10))
+            self.assertEqual([r[:-1] for r in fast], [r[1:] for r in reference])
+            inferred = (((X[u]==1)&(chrom[u]<0))|((X[v]==1)&(chrom[v]<0))).sum(1)
+            np.testing.assert_array_equal([r[-1] for r in fast], inferred)
+
+    def test_bounded_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = example(root)
+            fast, ref = root/"fast", root/"ref"
+            base = ["--tree", str(root/"tree"), "--input", str(folder), "--distal-bp","0",
+                    "--min-cell-count","5"]
+            calculate.main(base+["--out",str(ref)])
+            cmd = base+["--out",str(fast),"--search","bounded","--effect-backend","neighbour","--threads","2"]
+            calculate.main(cmd)
+            def pairs(path):
+                return {(r["predictor_locus"],r["response_locus"]):r for r in read(path/"associations.tsv.gz")}
+            a, b = pairs(ref), pairs(fast)
+            self.assertEqual(a.keys(), b.keys())
+            self.assertEqual(len(a),14)
+            for pair, row in b.items():
+                self.assertEqual(row["beta_status"], "OK")
+                self.assertAlmostEqual(float(row["beta"]), float(a[pair]["beta"]), delta=.10)
+                self.assertEqual(row["measured"], a[pair]["measured"])
+            stats = json.loads((fast/"calculation_summary.json").read_text())
+            self.assertGreater(stats["cached_effect_methods"]["NEIGHBOUR"], 0)
+            self.assertGreater(stats["audit"]["compared"], 0)
+            self.assertGreater(stats["incomplete_eligible"], 0)
+            calculate.main(cmd+["--resume"])
+            self.assertEqual(pairs(fast), b)
+            self.assertEqual(json.loads((fast/"calculation_summary.json").read_text())["new_fits"],0)
+            view = ["--input", str(folder), "--results", str(fast), "--bins", "5"]
+            index = ["--index", str(root/"tiles.sqlite")]
+            visualise.main(view+index+["--out", str(root/"overview")])
+            self.assertTrue((root/"overview"/"regions.tsv.gz").exists())
+            zoom = ["--region","6:15,0:15"]
+            visualise.main(view+zoom+["--out",str(root/"plain")])
+            with patch("ko_variation.matrix_index.stream", side_effect=AssertionError("rescanned")):
+                visualise.main(view+index+zoom+["--out",str(root/"indexed")])
+            for file in ("bins.tsv.gz", "regions.tsv.gz"):
+                plain, indexed = read(root/"plain"/file), read(root/"indexed"/file)
+                if file == "bins.tsv.gz":
+                    # Summation order can differ when tiles arrive in rank order.
+                    for direct, tiled in zip(plain, indexed):
+                        self.assertAlmostEqual(float(direct.pop("mean_beta")), float(tiled.pop("mean_beta")), places=12)
+                self.assertEqual(plain, indexed)
+            with patch.object(neighbour_effect, "frozen", side_effect=ArithmeticError):
+                from ko_variation.locus_models import Models
+                records = neighbour_effect.estimate(Models(fast/"checkpoints"), (14,list(range(10))))
+                self.assertTrue(all(r[4] == "DENSE" for r in records))

@@ -5,6 +5,10 @@ They can run on separate machines. Reconstruction is experimental. Check the
 assignment diagnostics before starting a large search. Existing `discover` and
 `loci` commands and their run directories remain separate.
 
+See [bounded search, neighbour estimates and indexed views](accelerated_loci.md)
+for the accelerated workflow, new output fields and validation limits. Existing
+completed datasets remain readable. Use fresh outputs after changing code.
+
 ## Install
 
 Use Python 3.10 or newer in a separate environment. Install from the development
@@ -81,7 +85,8 @@ s3	-	0
    A missing anchor is not evidence of gene absence.
 2. Find exact unitig occurrences on both strands, including overlaps and
    declared circular origins. Use the family at the midpoint where unambiguous,
-   plus up to three unique neighbouring families in each direction. Orient
+   plus up to eight neighbouring families in each direction. The initial
+   comparison uses the nearest three. Orient
    the neighbourhood to the unitig. Preserve both coding and intergenic hits.
    Every observed match must agree with the original presence/absence calls.
 3. For each sequence, compare neighbourhoods across all isolates, including
@@ -100,9 +105,11 @@ s3	-	0
 5. An original A supplies zeros for all corresponding slots. For an original C,
    a resolved slot receives 1. Unused slots receive 0 only for an explicitly
    complete assembly with at least one hit and every hit assigned uniquely.
-   Other uncertain calls receive NA.
+   Other uncertain calls receive NA. An optional
+   `--local-absence` mode can recover draft intergenic zeros between verified
+   flanks when all observed copies have two-sided support elsewhere.
 
-These are proposed heuristics. Three flanking genes is a working limit.
+These are proposed heuristics. Eight flanking genes is a working limit.
 Incorrect gene clusters, repeated sequence, divergent flanks, annotation gaps,
 rare arrangements and fragmented assemblies can all cause assignment errors.
 A consensus call is an inference. It can influence a test but cannot supply
@@ -162,7 +169,8 @@ The Bonferroni family covers all unordered pairs of retained distinct patterns,
 including unqueried or ineligible pairs. Alpha defaults to 0.05.
 
 Default search is exhaustive. `--search hierarchy` can miss associations and
-applies only to complete patterns. Incomplete pairs are checked exhaustively
+applies only to complete patterns. In these modes,
+incomplete pairs are checked exhaustively
 with the covariance restricted and renormalised to jointly callable samples.
 Missingness linked to genotype or lineage may bias results. Both backends
 default to dense. `--null-backend tree` and `--effect-backend tree` enable the
@@ -190,7 +198,8 @@ the other endpoint is absent. Unobserved placements can conceal proximity.
 
 To change only the cutoff, repeat the command with the new value and `--resume`.
 This updates exports in place and reuses complete distance evidence, tests and
-previous fits. Interrupted distance export restarts that stage. Other statistical
+previous fits with the dense and tree backends. Neighbour estimates are cached
+separately by cutoff. Interrupted distance export restarts that stage. Other statistical
 settings or a new tree require a new calculation output. The reconstruction is
 reusable in either case. Do not use legacy checkpoints here.
 
@@ -220,12 +229,14 @@ adjusted covariation. It cannot identify causal pairs or establish epistasis.
 The matcher and per-worker CDS indices require RAM. Start with a small thread
 count and inspect memory and temporary disk usage. The uncompressed occurrence
 record is 30 bytes per hit. During preparation allow for both per-sample
-checkpoints and the merged catalogue. Tool 2 creates disk-backed coordinate
-arrays during measurement. `--memory-gb` budgets only complete-pattern search.
+checkpoints and the merged catalogue. Tool 1 now saves coordinate arrays
+using 12 bytes per locus per sample plus a packed placement mask. For old
+datasets Tool 2 still builds temporary coordinate arrays. `--memory-gb`
+budgets only complete-pattern search with the original discovery engine.
 For P patterns, S samples and H significant locus pairs, search can still visit
 O(P²) pairs and gap calculation takes O(SH). No cohort-scale speedup or power
 claim follows from the synthetic tests.
 
-Run `python -m unittest discover -s tests -p test_workflow.py` for the three-tool
+Run `python -m unittest discover -s tests -p 'test*workflow.py'` for the three-tool
 synthetic tests. See [the statistical model](model.md) and the
 [solver benchmark](../benchmarks/README.md#locus-validation).

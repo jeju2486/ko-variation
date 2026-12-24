@@ -1,12 +1,18 @@
 # KOVAR: ranked summary of the whole chat
 
-Updated 2026-11-23. Read this instead of replaying the conversation. This covers
+Updated 2026-12-24. Read this instead of replaying the conversation. This covers
 the scientific, computational and operational discussions, not only the solver.
 Historical results apply to their tested cohorts. Verify the current run identity
 before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- [Indexed locus workflow](docs/accelerated_loci.md) adds packed placement
+  intersections, longer flanks, optional draft intergenic zeros, bounded
+  complete and masked search, audited frozen PQL estimates and regional views.
+  Exhaustive search and dense effects remain defaults. Use new output paths.
+  Validate error, mask bias, recall and runtime on representative panels before
+  scaling. Synthetic equivalence alone cannot establish performance on cohorts.
 - The [three-tool development workflow](docs/three_tools.md) uses a versioned
   dataset and separate commands for reconstruction, calculation and display.
   Panaroo family tables and exact CDS placements provide neighbourhoods.

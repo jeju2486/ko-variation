@@ -8,8 +8,10 @@ import math
 from pathlib import Path
 
 import numpy as np
+from scipy.ndimage import label, find_objects
 
 from .dataset import dataset, read_json
+from .matrix_index import select
 from .discovery_store import digest, write_gzip, atomic_json
 
 
@@ -28,51 +30,76 @@ def render(args, n, summary):
     with gzip.open(args.input/"genomic_order.tsv.gz", "rt") as handle:
         for r in csv.DictReader(handle, delimiter="\t"):
             rank[int(r["locus"])] = int(r["rank"])
-    height, width = [min(768, hi-lo) for lo, hi in (rows, cols)]
+    height, width = [min(args.bins, hi-lo) for lo, hi in (rows, cols)]
     total = np.zeros((height, width))
     count = np.zeros_like(total, dtype=np.int64)
     peak = np.zeros_like(total)
     detail = np.zeros((height, width, 6), dtype=np.int64)
     shown, failed = 0, 0
-    with gzip.open(args.results/"associations.tsv.gz", "rt", newline="") as source:
-        for item in csv.DictReader(source, delimiter="\t"):
-            if item["distance_status"] != "DISTAL":
-                continue
-            u, v = int(item["predictor_locus"]), int(item["response_locus"])
-            a, b = int(rank[u]), int(rank[v])
-            cells = set()
-            for i, j in ((a,b), (b,a)):
-                if rows[0] <= i < rows[1] and cols[0] <= j < cols[1]:
-                    cells.add(((i-rows[0])*height//(rows[1]-rows[0]),
-                               (j-cols[0])*width//(cols[1]-cols[0])))
-            if not cells:
-                continue
-            if item["beta_status"] != "OK":
-                failed += 1
-                continue
-            value = float(item["beta"])
-            if not math.isfinite(value):
-                raise ValueError("Nonfinite effect reported as OK")
-            shown += 1
-            for cell in cells:
-                if not count[cell] or abs(value) > abs(peak[cell]):
-                    peak[cell] = value
-                    detail[cell] = [u, v, item["min_gap_bp"], item["measured"], item["unknown"], item["unchecked"]]
-                count[cell] += 1
-                total[cell] += value
+    approximate, positive, negative, measured = [np.zeros_like(count) for _ in range(4)]
+    provenance = {}
+    for item in select(args, summary, rank, rows, cols):
+        u, v = int(item["predictor_locus"]), int(item["response_locus"])
+        a, b = int(rank[u]), int(rank[v])
+        cells = set()
+        for i, j in ((a,b), (b,a)):
+            if rows[0] <= i < rows[1] and cols[0] <= j < cols[1]:
+                cells.add(((i-rows[0])*height//(rows[1]-rows[0]),
+                           (j-cols[0])*width//(cols[1]-cols[0])))
+        if not cells:
+            continue
+        if item["beta_status"] != "OK":
+            failed += 1
+            continue
+        value = float(item["beta"])
+        if not math.isfinite(value):
+            raise ValueError("Nonfinite effect reported as OK")
+        shown += 1
+        for cell in cells:
+            if (not count[cell] or abs(value) > abs(peak[cell]) or
+                    (abs(value) == abs(peak[cell]) and (u, v) < tuple(detail[cell][:2]))):
+                peak[cell] = value
+                detail[cell] = [u, v, item["min_gap_bp"], item["measured"], item["unknown"], item["unchecked"]]
+                provenance[cell] = (item["beta_method"], item.get("anchor_predictor",""),
+                                    item.get("changed_samples",""))
+            approximate[cell] += item["beta_method"] == "NEIGHBOUR"
+            positive[cell] += value > 0
+            negative[cell] += value < 0
+            measured[cell] += int(item["measured"])
+            count[cell] += 1
+            total[cell] += value
 
+    # Components are descriptive, resolution-dependent and include mirrored bins.
+    components, regions = label(count > 0)
+    families = {}
+    if (args.input/"loci.tsv.gz").exists():
+        wanted = set(detail[count > 0, :2].ravel())
+        with gzip.open(args.input/"loci.tsv.gz", "rt", encoding="utf8") as stream:
+            for row in csv.DictReader(stream, delimiter="\t"):
+                i = int(row["locus"])
+                if i in wanted:
+                    families[i] = row["family"]
     # Only occupied pixels enter the HTML. Every peak refers to an actual fitted pair.
     def tiles():
         for i, j in zip(*np.nonzero(count)):
             yield (int(i), int(j), int(count[i,j]), float(total[i,j]/count[i,j]),
-                   float(peak[i,j]), *detail[i,j].tolist())
+                   float(peak[i,j]), *detail[i,j].tolist(), int(positive[i,j]), int(negative[i,j]),
+                   int(approximate[i,j]), float(measured[i,j]/count[i,j]), int(components[i,j]),
+                   *provenance[i,j], *(families.get(k,"") for k in detail[i,j,:2]))
 
     args.out.mkdir(parents=True, exist_ok=True)
     if any(args.out.iterdir()):
         raise ValueError("Use an empty visualisation directory")
     write_gzip(args.out/"bins.tsv.gz", ["row", "column", "count", "mean_beta", "peak_beta",
-               "peak_predictor", "peak_response", "min_gap_bp", "measured", "unknown", "unchecked"], tiles())
-    meta = dict(rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
+               "peak_predictor", "peak_response", "min_gap_bp", "measured", "unknown", "unchecked",
+               "positive", "negative", "approximate", "mean_measured", "region", "peak_method",
+               "anchor_predictor", "changed_samples", "predictor_family", "response_family"], tiles())
+    occupied = np.bincount(components.ravel())
+    write_gzip(args.out/"regions.tsv.gz", ["region","row_start","row_end","col_start","col_end","occupied_bins"],
+               ((i, a.start, a.stop, b.start, b.stop, int(occupied[i]))
+                for i,(a,b) in enumerate(find_objects(components), 1)))
+
+    meta = dict(regions=int(regions), rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
                 distal_bp=summary["distal_bp"], dataset=summary["dataset"],
                 associations=summary["associations_digest"])
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
@@ -80,7 +107,7 @@ def render(args, n, summary):
     with (args.out/"matrix.html").open("w", encoding="utf8") as page:
         page.write(before.replace("/*META*/", json.dumps(meta)))
         for cell in tiles():
-            page.write(json.dumps(cell, separators=(",", ":"))+",\n")
+            page.write(json.dumps(cell, separators=(",", ":")).replace("<", "\\u003c")+",\n")
         page.write(after)
     atomic_json(args.out/"visualisation.json", meta)
     print(f"[visualise] {shown:,} fitted pairs, {failed:,} failed fits in view. {args.out/'matrix.html'}")
@@ -91,13 +118,19 @@ def main(argv=None):
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--region", help="Zero-based row and column ranges, e.g. 0:300,500:900 (ends excluded)")
+    p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
+    p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
     args = p.parse_args(argv)
+    if not 1 <= args.bins <= 768:
+        p.error("--bins must be between 1 and 768")
+    if args.index and args.out.resolve() in args.index.resolve().parents:
+        p.error("Use a shared index path outside the view directory")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] != digest(args.input/"manifest.json"):
         raise ValueError("Results do not match the reconstructed dataset")
-    if summary["associations_digest"] != digest(args.results/"associations.tsv.gz"):
-        raise ValueError("Association export changed since calculation")
+    if "loci.tsv.gz" in info["products"]:
+        dataset(args.input, ["loci.tsv.gz"])
     render(args, info["loci"], summary)
     return 0
 
