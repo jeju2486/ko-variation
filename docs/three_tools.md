@@ -205,10 +205,12 @@ samples. Each of the four joint cells needs at least 20 observations by default.
 The Bonferroni family covers all unordered pairs of retained distinct patterns,
 including unqueried or ineligible pairs. Alpha defaults to 0.05.
 
-Default search is exhaustive. `--search hierarchy` can miss associations and
-applies only to complete patterns. In these modes,
-incomplete pairs are checked exhaustively
-with the covariance restricted and renormalised to jointly callable samples.
+Default search is exhaustive. [`--search bounded`](accelerated_loci.md#bounded-search)
+uses a reusable hierarchy with eligibility and score bounds for both complete
+and incomplete patterns. The older `--search hierarchy` screens only complete
+patterns heuristically and can miss associations. It checks incomplete pairs
+exhaustively. For incomplete pairs the covariance is restricted and renormalised
+to jointly callable samples.
 Missingness linked to genotype or lineage may bias results. Both backends
 default to dense. `--null-backend tree` and `--effect-backend tree` enable the
 existing accelerated alternatives. Failed tree effect fits retry dense fitting.
@@ -220,8 +222,9 @@ existing accelerated alternatives. Failed tree effect fits retry dense fitting.
   every significant locus pair. Filter `distance_status` to `DISTAL` and check
   `beta_status` for successful fits. A failed fit leaves an empty coefficient.
 - `effect_sizes.tsv.gz` contains cached pattern fits across cutoffs. For the
-  current cutoff use the association table. `incomplete_failures.tsv.gz`
-  identifies failed score tests for incomplete pairs.
+  current cutoff use the association table. Bounded search reports all failed
+  scores in `score_failures.tsv.gz`. Other modes report failed incomplete
+  comparisons in `incomplete_failures.tsv.gz`.
 - `calculation_summary.json` records timings, counts and provenance.
 
 A gap counts uncovered bases between intervals on the same contig. Touching and

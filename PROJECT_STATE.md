@@ -7,6 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 2 `--search bounded` now builds a multilevel hierarchy within each
+  missingness mask. Impossible margins skip traversal with the full testing
+  denominator preserved. Unresolved comparisons use sparse or direct scores.
+  Checkpoints commit one response at a time. Reuse Tool 1 datasets and start
+  a separate Tool 2 output when upgrading from the fixed-bucket implementation.
+  Full-cohort performance and effect calibration remain unverified.
 - Tool 3 now shows synchronized positive and negative peak panels. Family
   and unitig inspection embeds sequences for up to 50,000 fitted pairs by
   default. Use --detail-limit 0 to omit the detailed records.

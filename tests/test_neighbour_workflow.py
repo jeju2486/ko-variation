@@ -128,37 +128,89 @@ class Neighbours(unittest.TestCase):
         self.assertEqual(stats["bounded_positive"], 8)
         self.assertEqual(stats["bounded_negative"], 8)
 
-    def test_bucket_prepass_against_full_scores(self):
-        from ko_variation.locus_models import Models
-        X = synthetic()
-        block = np.tile(X[0], (32,1))
-        for i in range(1,32):
-            block[i,i] ^= 1
-        Y = np.vstack((block, X[-1], X[-1], X[0]))
-        Y[-2, -1] = -1
+    def test_hierarchy_skips_descendants_and_reuses_mask(self):
+        x, y = synthetic()[[0,-1]]
+        # Two distinct predictor masks collapse to one joint mask for this response.
+        block = np.tile(x, (256, 1))
+        for i in range(128):
+            block[i, i] ^= 1
+        block[64:128] = 1-block[64:128]
+        block[128:] = block[:128]
+        block[128:, -1] = -1
+        y[-2:] = -1
+        X = np.vstack([block, y])
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            for name, data in dict(calls=Y, covariance=np.eye(Y.shape[1]), representatives=np.arange(len(Y)),
-                                   complete=(Y>=0).all(1), patterns=np.arange(len(Y))).items():
-                np.save(work/(name+".npy"), data)
-            np.save(work/"similar_loci.npy", np.arange(len(Y)))
-            bounds.prepare(work, work)
-            m = Models(work)
-            for response in (32,33,34):
-                for threshold in (.05,1e-10):
-                    _,_,stats,hits,errors = bounds.evaluate(m,(response,0,32,5,(threshold,chdtri(1,threshold))))
-                    self.assertEqual(stats["visited"],32)
-                    self.assertEqual(stats["incomplete_pairs"],32 if response==33 else 0)
-                    self.assertFalse(errors)
-                    if response==34:
-                        self.assertEqual(stats["block_ineligible"],32)
-                        self.assertFalse(hits)
-                    else:
-                        self.assertEqual(stats["block_decided"],32)
-                        keep = Y[response]>=0
-                        _, cache = m.null(response, keep.tobytes())
-                        ref = glmm.score_predictor_block(block[:,keep].T, cache, compute_spa_adjustment=False)
-                        self.assertEqual({h[0] for h in hits}, {i for i,s in enumerate(ref) if s.p_score<=threshold})
+            m = self.prepare_models(work, X, np.arange(len(X)), 5)
+            for threshold in (.05, 1e-10, 1e-16):
+                _, stats, hits, errors = bounds.evaluate(m, (256, 256, 5, (threshold, chdtri(1,threshold))))
+                self.assertEqual(stats["visited"], 256)
+                if threshold != 1e-10:  # The intermediate cutoff can require direct checks.
+                    self.assertEqual(stats["block_decided"], 256)
+                    self.assertEqual(stats["nodes_checked"], 6)  # Two roots and four children.
+                self.assertEqual(stats["incomplete_eligible"], 256)
+                self.assertFalse(errors)
+                keep = y >= 0
+                _, cache = m.null(256, keep.tobytes())
+                ref = glmm.score_predictor_block(block[:,keep].T, cache, compute_spa_adjustment=False)
+                self.assertEqual({h[0] for h in hits}, {i for i,s in enumerate(ref) if s.p_score<=threshold})
+                self.assertEqual(m.null.cache_info().misses, 1)
+            del m
+
+    def test_cell_bound_skips_entire_node_without_null(self):
+        X = np.tile(synthetic()[0], (129, 1))
+        X[np.arange(128), np.arange(128)] ^= 1
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.prepare_models(Path(tmp), X, np.arange(len(X)), 5)
+            _, stats, hits, errors = bounds.evaluate(m, (128, 128, 5, (.05, chdtri(1,.05))))
+            self.assertEqual(stats["nodes_checked"], 1)
+            self.assertEqual(stats["block_ineligible"], 128)
+            self.assertFalse(hits or errors)
+            self.assertEqual(m.null.cache_info().misses, 0)
+            del m
+
+    def prepare_models(self, work, X, order, minimum):
+        from ko_variation.locus_models import Models
+        for name, data in dict(calls=X, covariance=np.eye(X.shape[1]), representatives=np.arange(len(X)),
+                               complete=(X>=0).all(1), patterns=np.arange(len(X)), similar_loci=order).items():
+            np.save(work/(name+".npy"), data)
+        bounds.prepare(work, work, minimum=minimum)
+        return Models(work)
+
+    def test_interleaved_ids_and_isolates_match_direct_scoring(self):
+        rng = np.random.default_rng(57)
+        X = rng.integers(2, size=(103, 97), dtype=np.int8)
+        X[70:102, -3:] = -1
+        X[102, -5:] = -1
+        X[5] = 0
+        X[5, :9] = 1  # Fails a global margin by one.
+        X[11] = 0
+        X[11, :10] = 1
+        perm = rng.permutation(len(X))
+        X = X[perm]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            m = self.prepare_models(work, X, np.argsort(perm), 5)
+            active = np.load(work/"active.npy")
+            np.testing.assert_array_equal(active, np.flatnonzero(perm != 5))
+            for i in (1, 24, 56, 83, 101):
+                v = int(active[i])
+                _, stats, hits, errors = bounds.evaluate(m, (v, i, 5, (.1, chdtri(1,.1))))
+                self.assertEqual(stats["visited"], i)
+                expected, failures = [], []
+                for u in range(v):
+                    x, y = X[[u,v]]
+                    mask = (x >= 0) & (y >= 0)
+                    if np.bincount(2*x[mask]+y[mask], minlength=4).min() < 5:
+                        continue
+                    _, cache = m.null(v, mask.tobytes())
+                    result, = glmm.score_predictor_block(x[mask], cache, compute_spa_adjustment=False)
+                    if result.status != "OK":
+                        failures.append((u,v,result.status))
+                    elif result.p_score <= .1:
+                        expected.append((u,v))
+                self.assertEqual(sorted(h[:2] for h in hits), expected)
+                self.assertEqual(sorted(errors), failures)
             del m
 
     def test_packed_cells(self):
@@ -230,6 +282,23 @@ class Neighbours(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "placed_start"):
                 calculation_dataset(folder, False)
 
+    def test_global_gate_preserves_bonferroni_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = example(root)
+            out = root/"results"
+            # Each margin would need at least 98 of 192 observations in both states.
+            calculate.main(["--input",str(folder),"--tree",str(root/"tree"),"--out",str(out),
+                            "--search","bounded","--min-cell-count","49"])
+            stats = json.loads((out/"calculation_summary.json").read_text())
+            self.assertEqual(stats["patterns"], 15)
+            self.assertEqual(stats["bonferroni_tests"], 105)
+            self.assertEqual(stats["search_counts"]["globally_ineligible"], 105)
+            self.assertEqual(stats["search_counts"]["visited"], 105)
+            self.assertEqual(stats["search_counts"]["eligible"], 0)
+            self.assertEqual(read(out/"associations.tsv.gz"), [])
+            self.assertFalse((out/"checkpoints/complete.fa").exists())
+
     def test_bounded_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -239,7 +308,16 @@ class Neighbours(unittest.TestCase):
                     "--min-cell-count","5"]
             calculate.main(base+["--out",str(ref)])
             cmd = base+["--out",str(fast),"--search","bounded","--effect-backend","neighbour","--threads","2"]
-            calculate.main(cmd)
+            run_jobs = bounds.bounded_map
+
+            def stop_after_one(*args, **kwargs):
+                yield next(run_jobs(*args, **kwargs))
+                raise RuntimeError("interrupted")
+
+            with patch.object(bounds, "bounded_map", stop_after_one):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    calculate.main(cmd)
+            calculate.main(cmd+["--resume"])
             def pairs(path):
                 return {(r["predictor_locus"],r["response_locus"]):r for r in read(path/"associations.tsv.gz")}
             a, b = pairs(ref), pairs(fast)
@@ -253,6 +331,7 @@ class Neighbours(unittest.TestCase):
             self.assertGreater(stats["cached_effect_methods"]["NEIGHBOUR"], 0)
             self.assertGreater(stats["audit"]["compared"], 0)
             self.assertGreater(stats["incomplete_eligible"], 0)
+            self.assertEqual(stats["search_counts"]["visited"], 105)
             calculate.main(cmd+["--resume"])
             self.assertEqual(pairs(fast), b)
             self.assertEqual(json.loads((fast/"calculation_summary.json").read_text())["new_fits"],0)

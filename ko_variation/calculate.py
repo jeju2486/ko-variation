@@ -51,10 +51,14 @@ def prepare(args, manifest, work):
         calls[section] = np.where(missing, -1, present)
     calls.flush()
     np.save(work/"covariance.npy", build_tree_covariance(args.tree, samples).K)
-    info = models.index_patterns(work, args.out, samples, args.min_maf)
+    info = models.index_patterns(work, args.out, samples, args.min_maf,
+                                 write_fasta=args.search != "bounded")
     if args.search == "bounded" or args.effect_backend == "neighbour":
-        bounded_loci.prepare(args.input, work, "similar_loci.npy" in manifest["products"])
-    paths = [*work.glob("*.npy"), work/"complete.fa"]
+        bounded_loci.prepare(args.input, work, "similar_loci.npy" in manifest["products"],
+                             args.min_cell_count if args.search == "bounded" else None)
+    paths = list(work.glob("*.npy"))
+    if args.search != "bounded":
+        paths.append(work/"complete.fa")
     atomic_json(ready, dict(counts=info, files={p.name: digest(p) for p in paths}))
     return info
 
@@ -252,7 +256,8 @@ def main(argv=None):
     p.add_argument("--bonferroni-tests", type=int)
     p.add_argument("--distal-bp", type=int, default=10000)
     p.add_argument("--search", choices=("exhaustive", "bounded", "hierarchy"), default="exhaustive",
-                   help="Bounded covers all eligible pairs. Hierarchy can miss associations and only screens complete patterns")
+                   help="Bounded uses hierarchical score bounds with full coverage. "
+                        "Hierarchy is the older heuristic screen for complete patterns and can miss associations.")
     p.add_argument("--null-backend", choices=("dense", "tree"), default="dense")
     p.add_argument("--effect-backend", choices=("dense", "tree", "neighbour"), default="dense",
                    help="Neighbour uses audited approximate effects with full-fit fallback")

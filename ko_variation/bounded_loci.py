@@ -1,48 +1,82 @@
-"""Exhaustive-coverage alternative to heuristic representative pruning in Tool 2."""
+"""Response-wise bounded discovery with a reusable hierarchy of predictor patterns."""
 from collections import Counter, defaultdict
 import json
+from math import comb
 
 import numpy as np
 from scipy.special import chdtrc, chdtri
 
 from . import glmm
-from .discovery_execution import batches, bounded_map
+from .discovery_execution import bounded_map
 from .discovery_store import write_gzip
 from .local_fit import Projection, centre, sparse_updates
 from .locus_index import POPCOUNT, pattern_order
 
-BUCKET = 32
+LEAF = 32
 
 
-def prepare(folder, work, indexed=True):
+def prepare(folder, work, indexed=True, minimum=0):
     ids = np.load(work/"patterns.npy")
     calls = np.load(work/"calls.npy", mmap_mode="r")
-    path = folder/"similar_loci.npy"
-    loci = np.load(path) if indexed else pattern_order(folder, calls.shape)
+    loci = np.load(folder/"similar_loci.npy") if indexed else pattern_order(folder, calls.shape)
     order = ids[loci]
     order = order[order >= 0]
-    if not np.array_equal(np.sort(order), np.arange(ids.max()+1)):
+    reps = np.load(work/"representatives.npy")
+    if not np.array_equal(np.sort(order), np.arange(len(reps))):
         raise ValueError("Similarity index does not cover all retained patterns")
+    # Effect estimation needs the full order, including IDs excluded from traversal.
     np.save(work/"sorted_patterns.npy", order)
+    if minimum is None:
+        return
+
     packed = np.lib.format.open_memmap(work/"binary.npy", "w+", dtype="u1",
                                       shape=(len(order), 2, (calls.shape[1]+7)//8))
-    reps = np.load(work/"representatives.npy")
+    active = np.ones(len(order), dtype=bool)
     for start in range(0, len(reps), 4096):
         block = calls[reps[start:start+4096]]
+        rows = slice(start, start+len(block))
         for state in (0, 1):
-            packed[start:start+len(block), state] = np.packbits(block == state, axis=1)
+            matches = block == state
+            packed[rows, state] = np.packbits(matches, axis=1)
+            # Each margin must supply two cells. Intersecting masks can only reduce it.
+            active[rows] &= matches.sum(1) >= 2*minimum
+    np.save(work/"active.npy", np.flatnonzero(active))
+    build_tree(work, packed, order[active[order]])
 
-    # The bounds hold on every subset of samples. A response with missing calls
-    # can therefore reuse the same radius after intersecting its callable mask.
-    summaries = np.full((len(order)//BUCKET, 2), -1, dtype=np.int64)
-    for i, group in enumerate(order[:len(summaries)*BUCKET].reshape(-1, BUCKET)):
-        X = calls[reps[group]]
-        if np.any((X < 0) != (X[0] < 0)):
-            continue
-        anchor = centre(np.maximum(X, 0))
-        radius = np.count_nonzero(X != X[anchor], axis=1).max()
-        summaries[i] = group[anchor], radius
-    np.save(work/"buckets.npy", summaries)
+
+def build_tree(work, packed, order):
+    """Split in similarity order. Store sorted IDs for cheap lower-ID prefix counts."""
+    nodes, members, roots, small = [], [], [], []
+    offset = 0
+
+    def build(group):
+        nonlocal offset
+        # A real midpoint pattern is sufficient. A poor anchor only loosens the bound.
+        anchor = group[len(group)//2]
+        radius = POPCOUNT[packed[group, 1] ^ packed[anchor, 1]].sum(1).max()
+        start = offset
+        members.append(np.sort(group))
+        offset += len(group)
+        left = right = -1
+        if len(group) >= 2*LEAF:
+            mid = len(group)//2
+            left, right = build(group[:mid]), build(group[mid:])
+        nodes.append((start, start+len(group), anchor, radius, left, right))
+        return len(nodes)-1
+
+    # Equal missingness masks are consecutive in the existing packed ordering.
+    masks = packed[order, 0] | packed[order, 1]
+    cuts = np.flatnonzero(np.any(masks[1:] != masks[:-1], axis=1)) + 1
+    for group in np.split(order, cuts):
+        if len(group) < LEAF:
+            small.append(group)
+        else:
+            roots.append(build(group))
+    del build  # Release the recursive closure and its mapped input before checkpointing.
+    np.save(work/"nodes.npy", np.asarray(nodes, dtype=np.int64).reshape(-1, 6))
+    np.save(work/"members.npy", np.concatenate(members) if members else order[:0])
+    np.save(work/"roots.npy", np.asarray(roots, dtype=np.int64))
+    np.save(work/"small.npy", np.sort(np.concatenate(small)) if small else order[:0])
 
 
 def eligibility(bits, response, ids, minimum):
@@ -93,163 +127,191 @@ def classify(X, ids, cache, critical, stats):
         return
     residual = cache["y"]-cache["mu"]
 
-    def walk(block, names):
-        if len(block) < 4:
-            yield from ordinary(block, names)
-            return
-        a = block[centre(block)]
-        qa = projection.apply(a)
-        stats["anchor_projections"] += 1
-        radius = int(np.count_nonzero(block != a, axis=1).max())
-        lo, hi = interval(a @ residual, a @ qa, radius)
-        if np.isfinite(hi) and hi < cutoff-guard:
-            stats["bounded_negative"] += len(block)
-            return
-        if lo > cutoff+guard:
-            stats["bounded_positive"] += len(block)
-            pmin, pmax = float(chdtrc(1, hi)), float(chdtrc(1, lo))
-            for i in names:
-                yield int(i), None, pmin, pmax, None
-            return
-        # Limit the working submatrix. Split loose buckets recursively.
-        if np.count_nonzero(np.any(block != a, axis=0)) > 32:
-            if len(block) <= 16:
-                yield from ordinary(block, names)
-            else:
-                mid = len(block)//2
-                yield from walk(block[:mid], names[:mid])
-                yield from walk(block[mid:], names[mid:])
-            return
-        u, v = sparse_updates(projection, a, qa, residual, block)
-        score = u*u / np.maximum(v, 1e-12)
-        verify = ((v <= 1e-6) | ~np.isfinite(score) | (np.abs(score-cutoff) <= guard))
-        stats["incremental"] += int((~verify).sum())
-        hits = (~verify) & (score > cutoff)
-        for i, p in zip(names[hits], chdtrc(1, score[hits])):
-            yield int(i), float(p), float(p), float(p), None
-        if verify.any():
-            yield from ordinary(block[verify], names[verify])
-
-    for start in range(0, len(X), 128):
-        yield from walk(X[start:start+128], ids[start:start+128])
-    del walk
+    a = X[centre(X)]
+    qa = projection.apply(a)
+    stats["anchor_projections"] += 1
+    radius = int(np.count_nonzero(X != a, axis=1).max())
+    lo, hi = interval(a @ residual, a @ qa, radius)
+    if np.isfinite(hi) and hi < cutoff-guard:
+        stats["bounded_negative"] += len(X)
+        return
+    if lo > cutoff+guard:
+        stats["bounded_positive"] += len(X)
+        pmin, pmax = float(chdtrc(1, hi)), float(chdtrc(1, lo))
+        for i in ids:
+            yield int(i), None, pmin, pmax, None
+        return
+    # Wide leaves are cheaper to score in one ordinary batch.
+    if np.count_nonzero(np.any(X != a, axis=0)) > 32:
+        yield from ordinary(X, ids)
+        return
+    u, v = sparse_updates(projection, a, qa, residual, X)
+    score = u*u / np.maximum(v, 1e-12)
+    verify = ((v <= 1e-6) | ~np.isfinite(score) | (np.abs(score-cutoff) <= guard))
+    stats["incremental"] += int((~verify).sum())
+    hits = (~verify) & (score > cutoff)
+    for i, p in zip(ids[hits], chdtrc(1, score[hits])):
+        yield int(i), float(p), float(p), float(p), None
+    if verify.any():
+        yield from ordinary(X[verify], ids[verify])
 
 
-def prepass(models, response, start, end, minimum, critical, stats, hits):
-    """Skip entire masks of 32 predictors when cell and score bounds both suffice."""
-    ids = models.order[start:end]
-    pending = ids < response
-    for i in range(start//BUCKET, end//BUCKET):
-        anchor, radius = models.buckets[i]
-        if anchor < 0:
+def node_bounds(models, v, anchor, radius, y, mask, minimum):
+    """Return an ineligible sentinel, or a conservative score interval."""
+    if len(y) < max(4, 4*minimum):
+        return None
+    # The smallest cell is between 0 and floor(n/4). Skip a useless anchor.
+    if radius >= minimum and len(y)//4-radius < max(1, minimum):
+        return 0., np.inf
+    x = models.calls[models.reps[anchor], mask]
+    smallest = int(np.bincount(2*x+y, minlength=4).min())
+    if smallest+radius < minimum:
+        return None
+    # Uncertain eligibility or a failed anchor cannot decide the group.
+    if smallest-radius < max(1, minimum) or not models.depth[mask].any():
+        return 0., np.inf
+    fit, cache = models.null(v, mask.tobytes())
+    if not fit.converged or fit.status != "OK":
+        return 0., np.inf
+    result = glmm.score_predictor_block(x, cache, compute_spa_adjustment=False)[0]
+    if result.status != "OK":
+        return 0., np.inf
+    return interval(result.score_u, result.score_variance, radius)
+
+
+def explore(models, v, root, mask, minimum, critical, stats, hits):
+    """Resolve whole nodes before touching descendants. Return unresolved leaf IDs."""
+    y = models.calls[models.reps[v], mask]
+    cutoff = critical[1]
+    guard = 1e-7 * max(1., cutoff)
+    pending = []
+    stack = [root]
+    while stack:
+        start, end, anchor, radius, left, right = models.nodes[stack.pop()]
+        ids = models.members[start:end]
+        # The anchor may be outside this prefix. It only supplies a bound for
+        # the fixed response, never a reversed pair or an extra reported test.
+        n = int(np.searchsorted(ids, v))
+        if not n:
             continue
-        sl = slice(i*BUCKET-start, (i+1)*BUCKET-start)
-        group = ids[sl][pending[sl]]
-        if len(group) < 4 or anchor >= response:
-            continue
-        a, y = models.calls[models.reps[[anchor,response]]]
-        keep = (a >= 0) & (y >= 0)
-        x = a[keep]
-        counts = np.bincount(2*x+y[keep], minlength=4)
-        n = len(group)
-        partial = n if not keep.all() else 0
-        if len(x) < 4 or counts.min()+radius < minimum:
+        stats["nodes_checked"] += 1
+        bounds = node_bounds(models, v, anchor, radius, y, mask, minimum)
+        if bounds is None:
             stats["block_ineligible"] += n
-        else:
-            if counts.min()-radius < max(1,minimum) or not models.depth[keep].any():
-                continue
-            fit, cache = models.null(response, keep.tobytes())
-            if fit.status != "OK" or not fit.converged:
-                continue
-            result = glmm.score_predictor_block(x, cache, compute_spa_adjustment=False)[0]
-            if result.status != "OK":
-                continue
-            lo, hi = interval(result.score_u, result.score_variance, int(radius))
-            cutoff = critical[1]
-            guard = 1e-7*max(1.,cutoff)
-            if np.isfinite(hi) and hi < cutoff-guard:
+            continue
+        lo, hi = bounds
+        if hi < cutoff-guard or lo > cutoff+guard:
+            stats["block_decided"] += n
+            stats["eligible"] += n
+            if not mask.all():
+                stats["incomplete_eligible"] += n
+            if hi < cutoff-guard:
                 stats["bounded_negative"] += n
-            elif lo > cutoff+guard:
-                stats["bounded_positive"] += n
-                pmin, pmax = float(chdtrc(1,hi)), float(chdtrc(1,lo))
-                hits.extend((int(u), response, None, pmin, pmax) for u in group)
             else:
-                continue
-            stats.update(eligible=n, incomplete_eligible=partial, block_decided=n)
-        stats.update(visited=n, incomplete_pairs=partial)
-        pending[sl] = False
-    return ids[pending]
+                stats["bounded_positive"] += n
+                pmin, pmax = float(chdtrc(1, hi)), float(chdtrc(1, lo))
+                hits.extend((int(u), v, None, pmin, pmax) for u in ids[:n])
+            continue
+        if left < 0:
+            pending.append(ids[:n])
+        else:
+            stack.extend((right, left))
+    return pending
 
 
 def evaluate(models, job):
-    response, start, end, minimum, critical = job
+    """One response per worker task. Process all predictors on a joint mask together."""
+    v, expected, minimum, critical = job
     stats, hits, errors = Counter(), [], []
-    ids = prepass(models, response, start, end, minimum, critical, stats, hits)
-    eligible, masks = eligibility(models.binary, response, ids, minimum)
-    groups = defaultdict(list)
-    if eligible.any():
-        for i in np.flatnonzero(eligible):
-            groups[masks[i].tobytes()].append(i)
-    partial = ~models.complete[ids] | ~models.complete[response]
-    stats.update(incomplete_pairs=int(partial.sum()), incomplete_eligible=int((partial & eligible).sum()),
-                 eligible=int(eligible.sum()), visited=len(ids))
-    for packed, rows in groups.items():
+    roots, eligible = defaultdict(list), defaultdict(list)
+    bits = models.binary
+    observed = bits[v, 0] | bits[v, 1]
+    for root in models.roots:
+        anchor = models.nodes[root][2]
+        key = ((bits[anchor, 0] | bits[anchor, 1]) & observed).tobytes()
+        roots[key].append(root)
+
+    # Short mask runs and singletons share the packed eligibility pass.
+    small = models.small
+    small = small[:np.searchsorted(small, v)]
+    for start in range(0, len(small), 4096):
+        ids = small[start:start+4096]
+        ok, masks = eligibility(bits, v, ids, minimum)
+        for i in np.flatnonzero(ok):
+            eligible[masks[i].tobytes()].append(ids[i])
+    checked = len(small)
+    for packed in sorted(roots.keys() | eligible.keys()):
         mask = np.unpackbits(np.frombuffer(packed, dtype="u1"), count=len(models.depth)).astype(bool)
-        key = mask.tobytes()
-        status = "ZERO_TREE_DEPTH"
-        if models.depth[mask].any():
-            fit, cache = models.null(response, key)
-            status = fit.status if fit.converged else fit.status or "NULL_FAILURE"
-            if fit.converged and status == "OK":
-                for u, p, lo, hi, error in classify(models.calls[models.reps[ids[rows]]][:, mask],
-                                                          ids[rows], cache, critical, stats):
-                    if error:
-                        errors.append((u, response, error))
-                    else:
-                        hits.append((u, response, p, lo, hi))
-                continue
-        errors.extend((int(ids[i]), response, status) for i in rows)
+        pending = []
+        for root in roots.get(packed, ()):
+            pending.extend(explore(models, v, root, mask, minimum, critical, stats, hits))
+        ids = eligible.get(packed, [])
+        if pending:
+            leaves = np.concatenate(pending)
+            checked += len(leaves)
+            for start in range(0, len(leaves), 4096):
+                block = leaves[start:start+4096]
+                ok, _ = eligibility(bits, v, block, minimum)
+                ids.extend(block[ok])
+        if not ids:
+            continue
+        stats["eligible"] += len(ids)
+        if not mask.all():
+            stats["incomplete_eligible"] += len(ids)
+        if not models.depth[mask].any():
+            errors.extend((int(u), v, "ZERO_TREE_DEPTH") for u in ids)
+            continue
+        fit, cache = models.null(v, mask.tobytes())
+        if not fit.converged or fit.status != "OK":
+            errors.extend((int(u), v, fit.status or "NULL_FAILURE") for u in ids)
+            continue
+        ids = np.asarray(ids)
+        ids = ids[np.argsort(models.rank[ids])]
+        for start in range(0, len(ids), 128):
+            batch = ids[start:start+128]
+            block = models.calls[models.reps[batch]][:, mask]
+            for u, p, lo, hi, error in classify(block, batch, cache, critical, stats):
+                if error:
+                    errors.append((u, v, error))
+                else:
+                    hits.append((u, v, p, lo, hi))
+    stats["visited"] = checked + stats["block_ineligible"] + stats["block_decided"]
+    if stats["visited"] != expected:
+        raise RuntimeError(f"Incomplete bounded pair coverage for response {v}")
     stats["incomplete_failed"] = sum(int(not (models.complete[u] and models.complete[v])) for u,v,_ in errors)
-    return response, start, stats, hits, errors
+    return v, stats, hits, errors
 
 
 def scan(db, pool, args, work, count, threshold):
     from .locus_models import bounded_job
     db.executescript("""
-        CREATE TABLE IF NOT EXISTS bounded_done(v INTEGER, start INTEGER, stats TEXT,
-            PRIMARY KEY(v,start)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS bounded_done(v INTEGER PRIMARY KEY, stats TEXT);
         CREATE TABLE IF NOT EXISTS bounded_hits(u INTEGER,v INTEGER,p REAL,lo REAL,hi REAL,
             PRIMARY KEY(v,u)) WITHOUT ROWID;
     """)
     critical = threshold, float(chdtri(1, threshold))
-    total = Counter()
-    for stats, in db.execute("SELECT stats FROM bounded_done"):
+    active = np.load(work/"active.npy")
+    complete = np.load(work/"complete.npy")
+    excluded = comb(count, 2)-comb(len(active), 2)
+    total = Counter(visited=excluded, globally_ineligible=excluded,
+                    excluded_patterns=count-len(active), eligible=0,
+                    incomplete_pairs=comb(count, 2)-comb(int(complete.sum()), 2))
+    done = set()
+    for v, stats in db.execute("SELECT v,stats FROM bounded_done"):
+        done.add(v)
         total.update(json.loads(stats))
-
-    def jobs():
-        order = np.load(work/"sorted_patterns.npy", mmap_mode="r")
-        width = min(4096, max(64, 8_000_000//np.load(work/"calls.npy", mmap_mode="r").shape[1]))
-        width -= width % BUCKET
-        starts = np.arange(0, count, width)
-        minimum = np.minimum.reduceat(order, starts)
-        for v in range(1, count):
-            done = {s for s, in db.execute("SELECT start FROM bounded_done WHERE v=?", (v,))}
-            for i in starts[minimum < v].tolist():
-                if i not in done:
-                    yield v, i, min(count, i+width), args.min_cell_count, critical
-
-    results = bounded_map(pool, bounded_job, jobs(), args.threads, ordered=False)
-    for block in batches(results, 16):
+    print(f"[bounded] {len(active):,} active patterns, {excluded:,} pairs globally ineligible", flush=True)
+    jobs = ((int(v), i, args.min_cell_count, critical) for i, v in enumerate(active) if i and v not in done)
+    for v, stats, hits, errors in bounded_map(pool, bounded_job, jobs, args.threads, ordered=False):
         before = total["visited"]
         with db:
-            for v, start, stats, hits, errors in block:
-                db.executemany("INSERT INTO bounded_hits VALUES(?,?,?,?,?)", hits)
-                db.executemany("INSERT INTO failures VALUES(?,?,?)", errors)
-                db.execute("INSERT INTO bounded_done VALUES(?,?,?)", (v, start, json.dumps(stats)))
-                total.update(stats)
+            db.executemany("INSERT INTO bounded_hits VALUES(?,?,?,?,?)", hits)
+            db.executemany("INSERT INTO failures VALUES(?,?,?)", errors)
+            db.execute("INSERT INTO bounded_done VALUES(?,?)", (v, json.dumps(stats)))
+        total.update(stats)
         if total["visited"]//1_000_000 != before//1_000_000:
-            print(f"[bounded] {total['visited']:,} visited, {total['eligible']:,} eligible", flush=True)
-    if total["visited"] != count*(count-1)//2:
+            print(f"[bounded] {total['visited']:,} accounted for, {total['eligible']:,} eligible", flush=True)
+    if total["visited"] != comb(count, 2):
         raise RuntimeError("Incomplete bounded pair coverage")
     write_gzip(args.out/"score_failures.tsv.gz", ["predictor_pattern", "response_pattern", "status"],
                db.execute("SELECT u,v,status FROM failures ORDER BY v,u"))

@@ -3,8 +3,9 @@
 These optional paths run in the three [existing tools](three_tools.md). Start
 with a small representative panel and keep separate output directories for the
 reference and accelerated calculations. Old completed datasets remain readable.
-Fresh reconstruction creates the reusable coordinate and pattern indices.
-Code fingerprints protect old checkpoints. Start a new output after upgrading.
+Existing Tool 1 datasets remain usable. Start Tool 2 in a new output directory
+when upgrading from the fixed-bucket search. Its older calculation checkpoints
+use a different unit of work. Repeat the new command with `--resume` to continue.
 
 ## Example
 
@@ -48,7 +49,7 @@ heuristic. The reconstruction summary counts these additional zeros.
 bits. This is a locality heuristic. It does not require all-pairs clustering.
 The index summary reports distances between adjacent distinct patterns within
 each mask. These are not nearest-neighbour distances. MAF filtering precedes
-bucket construction in Tool 2. Original IDs determine model orientation.
+hierarchy construction in Tool 2. Original IDs determine model orientation.
 
 `placed.bin` holds bits for observed, resolved positions. `placed_contig.npy`
 and `placed_start.npy` are disk-backed arrays requiring 12 bytes per
@@ -60,13 +61,24 @@ or unchecked placements may conceal a shorter gap.
 
 ## Bounded search
 
-`--search bounded` covers all retained pattern pairs, including pairs with
-missing data. It keeps the existing four-cell gate and Bonferroni family.
-Jobs partition the lower-ID predictors for each response. A group of 32
-patterns with a common mask has a Hamming medoid and a saved maximum radius.
-Mask intersection cannot increase that radius. An anchor cell count can
-change by at most the radius. Unresolved eligibility is checked with packed
-0/1 intersections. Missing entries belong to neither set.
+`--search bounded` keeps the full Bonferroni family and accounts for every
+retained pattern pair. It uses no PC shortlist or random rejection.
+
+1. For a minimum cell count of c, a pattern needs at least 2c observed zeros
+   and 2c observed ones. Skip the search for patterns that cannot meet this rule.
+2. Within each missingness mask, bisect the existing similarity order into a
+   balanced tree. Each node stores a midpoint pattern, maximum Hamming distance
+   from it and sorted pattern IDs. A binary search counts the lower-ID
+   predictors for each response without enumerating a rejected branch.
+3. Process one response per job. Group predictors by the jointly observed
+   samples so they can reuse one null fit. Intersecting with the response
+   mask can only shrink the radius. Each cell count can change by at most
+   that radius. Skip a node when even its best possible smallest cell fails.
+4. When the cell bounds establish eligibility, try the score bounds below.
+   Descend only when the node is unresolved. Check remaining leaves and
+   short mask runs in batches using packed 0/1 intersections. Missing entries
+   belong to neither set. Isolated patterns receive the same eligibility
+   checks and an individual score whenever bounds cannot settle the decision.
 
 For a common response null and callable set, write U = x'r and V = x'Qx.
 Here Q is the precision after projecting out the intercept. Logistic working
@@ -78,14 +90,19 @@ enclose the ordinary score U²/V. A positive lower bound on the denominator
 is required. A bound wholly above or below the guarded cutoff can settle
 the group. Bounded positives have a P-value interval and empty `p_exact`.
 
-Remaining predictors are grouped by joint mask, with recursive subdivision
-and sparse updates on changed indices. Wide or numerically ambiguous groups
-use ordinary scoring. The sparse updates share a principal submatrix across
-members. Building the projections, locating changes and checking masks have
-nonconstant costs. The worst case still visits quadratically many pairs.
-`search_counts` includes both prepass and later group decisions.
-`block_decided` is a subset of bounded decisions. `score_failures.tsv.gz`
-records failures for complete and partial comparisons in this mode.
+Nearby unresolved predictors share sparse updates on changed indices.
+Wide groups and numerically ambiguous scores use ordinary scoring. The index
+stores up to O(P log P) IDs for P patterns. Weak clustering or many different
+masks can still require quadratic pair work. The coordinator commits each
+response with its hits and failures in a single transaction.
+
+In `calculation_summary.json`, `search_counts.visited` counts pairs accounted
+for, including `globally_ineligible`. `excluded_patterns` counts patterns
+removed by the margin rule. `nodes_checked` counts hierarchy nodes examined,
+`block_ineligible` counts pairs excluded by node cell bounds and
+`block_decided` counts pairs resolved by node score bounds. The last count
+is already included in `bounded_positive` and `bounded_negative`.
+`score_failures.tsv.gz` records failures for complete and partial comparisons.
 
 ## Neighbour effects
 

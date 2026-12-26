@@ -15,7 +15,7 @@ from .discovery_execution import batches, bounded_map
 from .discovery_store import write_gzip
 
 
-def index_patterns(work, out, samples, maf):
+def index_patterns(work, out, samples, maf, *, write_fasta=True):
     calls = np.load(work / "calls.npy", mmap_mode="r")
     indices, representatives = {}, []
     patterns = np.full(len(calls), -1, dtype=np.int64)
@@ -43,12 +43,12 @@ def index_patterns(work, out, samples, maf):
     for start in range(0, len(reps), 4096):
         complete[start:start+4096] = (calls[reps[start:start+4096]] >= 0).all(axis=1)
     np.save(work / "complete.npy", complete)
-    # Use one column per pattern so the legacy discovery engine never expands
-    # hits to a quadratic set of identical columns before measuring distances.
-    with (work / "complete.fa").open("wb") as stream:
-        for name, row in zip(samples, calls.T):
-            stream.write(b">" + name.encode() + b"\n")
-            stream.write(np.where(row[reps[complete]] == 1, b"C", b"A").tobytes() + b"\n")
+    # Only scan_complete uses this interchange file.
+    if write_fasta:
+        with (work / "complete.fa").open("wb") as stream:
+            for name, row in zip(samples, calls.T):
+                stream.write(b">" + name.encode() + b"\n")
+                stream.write(np.where(row[reps[complete]] == 1, b"C", b"A").tobytes() + b"\n")
     return dict(patterns=len(reps), complete_patterns=int(complete.sum()), missing_calls=missing,
                 retained_loci=int((patterns >= 0).sum()))
 
@@ -93,10 +93,13 @@ class Models:
         calls = self.calls = np.load(work / "calls.npy", mmap_mode="r")
         reps = self.reps = np.load(work / "representatives.npy")
         self.complete = np.load(work / "complete.npy")
-        if (work/"sorted_patterns.npy").exists():
-            self.order = np.load(work/"sorted_patterns.npy", mmap_mode="r")
+        if (work/"active.npy").exists():
+            self.rank = np.argsort(np.load(work/"sorted_patterns.npy"))
             self.binary = np.load(work/"binary.npy", mmap_mode="r")
-            self.buckets = np.load(work/"buckets.npy", mmap_mode="r")
+            self.nodes = np.load(work/"nodes.npy").tolist()
+            self.members = np.load(work/"members.npy", mmap_mode="r")
+            self.roots = np.load(work/"roots.npy").tolist()
+            self.small = np.load(work/"small.npy")
         self.partial = np.flatnonzero(~self.complete)
         self.depth = covariance.diagonal().copy()
 
