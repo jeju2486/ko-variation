@@ -248,13 +248,29 @@ kovar-visualise --input reconstructed --results results --out detail \
     --region 0:100,200:300
 ```
 
-Open `matrix.html` locally. Select mean signed β, the fitted coefficient with
-largest absolute value, or fitted pair counts. Hover or pin a cell for its
-rank ranges and the peak pair's coverage. For an exact submatrix, render the
-indicated zero-based, end-exclusive rank ranges with a fresh output directory.
-Each axis has at most 768 bins. `bins.tsv.gz` saves occupied cells. Opposing
-effects can cancel within a bin. An off-diagonal pair appears on both sides
-when both orientations are in view.
+Open `matrix.html` locally. The two default panels show the largest positive
+and most negative β per bin on one absolute scale. Grey means no estimate of
+that sign. Zero contributes to neither sign. Drag to zoom both panels, or
+choose the combined mean, largest absolute effect or counts. Opposing signs
+can cancel in the mean. The PNG saves the displayed panels together.
+`bins.tsv.gz` retains the combined fields and adds both signed peaks, locus
+IDs and family labels. Coverage fields describe the largest absolute effect.
+
+Click a bin to filter the family and unitig tables. Mirrored cells count once
+per locus pair in the tables. Families group unordered pairs by annotation,
+keeping unnamed loci separate. Distinct pattern pairs use the calculation's
+`patterns.tsv.gz` identifiers. Complementary patterns have identical missing
+masks and opposite calls everywhere else. Labels refer to partners in the
+rendered dataset. Neither a family label nor a complementary pattern alone
+identifies alleles. Expand a sequence in the unitig table to inspect it.
+
+By default the offline HTML embeds details, including available unitig
+sequences, for annotated views of up to 50,000 fitted pairs. Use
+`--detail-limit 0` to omit these records before sharing. Larger views omit
+the tables entirely to avoid partial totals. Zoom only enlarges existing
+bins. For finer resolution or to enable tables, rerun Tool 3 with the
+displayed zero-based, end-exclusive `--region` and a fresh output directory.
+Each axis has at most 768 bins. No recalculation of associations is needed.
 
 Family order greedily joins path ends by decreasing observed adjacency support.
 Within a family rank, loci follow catalogue order. This display is a population

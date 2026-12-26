@@ -28,6 +28,54 @@ def region(text, n):
     return spans
 
 
+def records(path):
+    with gzip.open(path, "rt", encoding="utf8") as stream:
+        yield from csv.DictReader(stream, delimiter="\t")
+
+
+def inspection(args, pairs, info):
+    """Attach only loci in this view. Never show a truncated family total."""
+    if not pairs:
+        return None
+    wanted = {i for pair in pairs for i in pair[:2]}
+    loci = {int(r["locus"]): dict(family=r["family"], unitig=r.get("unitig"), copy=r.get("copy"))
+            for r in records(args.input/"loci.tsv.gz") if int(r["locus"]) in wanted}
+    patterns = args.results/"patterns.tsv.gz"
+    if patterns.is_file():
+        for r in records(patterns):
+            i = int(r["locus"])
+            if i in loci and r["pattern"]:
+                loci[i]["pattern"] = int(r["pattern"])
+    units = {r["unitig"] for r in loci.values() if r["unitig"] is not None}
+    sequences = {}
+    if units and "unitigs.tsv.gz" in info["products"] and (args.input/"unitigs.tsv.gz").is_file():
+        dataset(args.input, ["unitigs.tsv.gz"])
+        sequences = {r["unitig"]: r["sequence"] for r in records(args.input/"unitigs.tsv.gz")
+                     if r["unitig"] in units}
+    # Compare full callable masks, including partial final bytes.
+    names = ["presence.bin", "missing.bin"]
+    if all(k in info["products"] and (args.input/k).is_file() for k in names):
+        dataset(args.input, names)
+        n = len(info["samples"])
+        present, missing = [np.memmap(args.input/k, mode="r", dtype="u1",
+                                      shape=(info["loci"], (n+7)//8)) for k in names]
+        valid = np.packbits(np.ones(n, dtype=bool))
+        seen = {}
+        for i, entry in loci.items():
+            if "pattern" not in entry:
+                continue
+            mask = missing[i].tobytes()
+            opposite = (mask, (present[i] ^ (valid ^ missing[i])).tobytes())
+            if opposite in seen:
+                entry["complement"] = seen[opposite]["pattern"]
+                seen[opposite]["complement"] = entry["pattern"]
+            seen[mask, present[i].tobytes()] = entry
+        for i, entry in loci.items():
+            if "pattern" in entry:
+                entry["complement"] = seen[missing[i].tobytes(), present[i].tobytes()].get("complement")
+    return dict(loci=loci, sequences=sequences, pairs=pairs)
+
+
 def render(args, n, summary, annotations):
     rows, cols = region(args.region, n)
     rank = np.empty(n, dtype=int)
@@ -42,6 +90,9 @@ def render(args, n, summary, annotations):
     shown, failed = 0, 0
     approximate, positive, negative, measured = [np.zeros_like(count) for _ in range(4)]
     provenance = {}
+    signed = np.zeros((2, height, width))
+    endpoints = np.full((2, height, width, 2), -1, dtype=np.int64)
+    pairs = [] if annotations and args.detail_limit else None
     for item in select(args, summary, rank, rows, cols):
         u, v = int(item["predictor_locus"]), int(item["response_locus"])
         a, b = int(rank[u]), int(rank[v])
@@ -59,6 +110,12 @@ def render(args, n, summary, annotations):
         if not math.isfinite(value):
             raise ValueError("Nonfinite effect reported as OK")
         shown += 1
+        if pairs is not None:
+            if shown > args.detail_limit:
+                pairs = None
+            else:
+                pairs.append([u, v, value, item["beta_method"], int(item["min_gap_bp"]),
+                              sorted(i*width+j for i, j in cells)])
         for cell in cells:
             if (not count[cell] or abs(value) > abs(peak[cell]) or
                     (abs(value) == abs(peak[cell]) and (u, v) < tuple(detail[cell][:2]))):
@@ -66,6 +123,11 @@ def render(args, n, summary, annotations):
                 detail[cell] = [u, v, item["min_gap_bp"], item["measured"], item["unknown"], item["unchecked"]]
                 provenance[cell] = (item["beta_method"], item.get("anchor_predictor",""),
                                     item.get("changed_samples",""))
+            key = (int(value < 0), *cell)
+            if value and (abs(value) > abs(signed[key]) or
+                          (value == signed[key] and (u, v) < tuple(endpoints[key]))):
+                signed[key] = value
+                endpoints[key] = u, v
             approximate[cell] += item["beta_method"] == "NEIGHBOUR"
             positive[cell] += value > 0
             negative[cell] += value < 0
@@ -78,18 +140,27 @@ def render(args, n, summary, annotations):
     families = {}
     if annotations:
         wanted = set(detail[count > 0, :2].ravel())
+        wanted.update(endpoints[endpoints >= 0])
         with gzip.open(args.input/"loci.tsv.gz", "rt", encoding="utf8") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
                 i = int(row["locus"])
                 if i in wanted:
                     families[i] = row["family"]
     # Only occupied pixels enter the HTML. Every peak refers to an actual fitted pair.
+    def sign_fields(i, j):
+        for k in (0, 1):
+            u, v = endpoints[k,i,j]
+            if u < 0:
+                yield from ("",)*5
+            else:
+                yield from (float(signed[k,i,j]), int(u), int(v), families.get(u,""), families.get(v,""))
+
     def tiles():
         for i, j in zip(*np.nonzero(count)):
             yield (int(i), int(j), int(count[i,j]), float(total[i,j]/count[i,j]),
                    float(peak[i,j]), *detail[i,j].tolist(), int(positive[i,j]), int(negative[i,j]),
                    int(approximate[i,j]), float(measured[i,j]/count[i,j]), int(components[i,j]),
-                   *provenance[i,j], *(families.get(k,"") for k in detail[i,j,:2]))
+                   *provenance[i,j], *(families.get(k,"") for k in detail[i,j,:2]), *sign_fields(i,j))
 
     args.out.mkdir(parents=True, exist_ok=True)
     if any((args.out/name).exists() for name in VIEW_FILES):
@@ -97,13 +168,16 @@ def render(args, n, summary, annotations):
     write_gzip(args.out/"bins.tsv.gz", ["row", "column", "count", "mean_beta", "peak_beta",
                "peak_predictor", "peak_response", "min_gap_bp", "measured", "unknown", "unchecked",
                "positive", "negative", "approximate", "mean_measured", "region", "peak_method",
-               "anchor_predictor", "changed_samples", "predictor_family", "response_family"], tiles())
+               "anchor_predictor", "changed_samples", "predictor_family", "response_family",
+               *(sign+"_"+field for sign in ("positive", "negative")
+                 for field in ("peak_beta", "predictor", "response", "predictor_family", "response_family"))], tiles())
     occupied = np.bincount(components.ravel())
     write_gzip(args.out/"regions.tsv.gz", ["region","row_start","row_end","col_start","col_end","occupied_bins"],
                ((i, a.start, a.stop, b.start, b.stop, int(occupied[i]))
                 for i,(a,b) in enumerate(find_objects(components), 1)))
 
-    meta = dict(regions=int(regions), rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
+    data = inspection(args, pairs, read_json(args.input/"manifest.json")) if pairs else None
+    meta = dict(details=bool(data), detail_limit=args.detail_limit, regions=int(regions), rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
                 distal_bp=summary["distal_bp"], dataset=summary["dataset"],
                 associations=summary["associations_digest"])
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
@@ -112,7 +186,7 @@ def render(args, n, summary, annotations):
         page.write(before.replace("/*META*/", json.dumps(meta)))
         for cell in tiles():
             page.write(json.dumps(cell, separators=(",", ":")).replace("<", "\\u003c")+",\n")
-        page.write(after)
+        page.write(after.replace("/*DETAILS*/", json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")))
     atomic_json(args.out/"visualisation.json", meta)
     print(f"[visualise] {shown:,} fitted pairs, {failed:,} failed fits in view. {args.out/'matrix.html'}")
 
@@ -125,7 +199,11 @@ def main(argv=None):
     p.add_argument("--region", help="Zero-based row and column ranges, e.g. 0:300,500:900 (ends excluded)")
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
+    p.add_argument("--detail-limit", type=int, default=50000,
+                   help="Embed family and unitig details including sequences up to this many fits (0 disables)")
     args = p.parse_args(argv)
+    if args.detail_limit < 0:
+        p.error("--detail-limit cannot be negative")
     if not 1 <= args.bins <= 768:
         p.error("--bins must be between 1 and 768")
     if args.index and args.index.resolve().parent == args.out.resolve():

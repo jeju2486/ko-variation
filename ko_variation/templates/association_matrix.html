@@ -16,70 +16,185 @@ select{width:100%;margin:6px 0}button{font-size:14px}#legend{height:12px;border-
 #scale{display:flex;justify-content:space-between;font-size:13px}#info{white-space:pre-line;line-height:1.7}
 #range{display:block;overflow-wrap:anywhere;font-size:13px}#axes{margin:0 0 8px}
 @media(max-width:760px){main{display:flex;flex-direction:column}header{flex-wrap:wrap}section{padding:12px}}
+#plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+#info,td{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid #dde5e4;max-width:330px}
+th{background:#eff4f4}#browser{overflow:auto}#level{width:auto}summary{cursor:pointer}
 </style>
 <header><b>KOVAR &nbsp; / &nbsp; GENOMIC MATRIX</b><small id="cutoff"></small></header>
 <h1>Distal covariation</h1><div id="summary"></div>
-<main><figure><p id="axes"></p><canvas id="view" aria-label="Signed effects ordered by pangenome rank"></canvas>
+<main><figure><p id="axes"></p><div id="plots"></div>
+<button id="back" disabled>Zoom out</button> <small>Drag on either panel to zoom both.</small><br>
 <small>Ranks increase downwards and to the right. Each pair is mirrored when both orientations fall in view.</small></figure>
 <aside><section><label for="metric">Display</label>
-<select id="metric"><option value="3">Mean signed β</option><option value="4">Largest |β|, with sign</option>
+<select id="metric"><option value="split">Positive and negative peaks</option><option value="3">Mean signed β</option><option value="4">Largest |β|, with sign</option>
 <option value="2">Pairs with estimates</option>
 <option value="11">Positive associations</option><option value="12">Negative associations</option>
 <option value="13">Neighbour estimates</option><option value="14">Mean measured isolates</option></select>
-<div id="legend"></div><div id="scale"></div><p>Grey indicates no estimated pair. Opposite signs can cancel in a mean.</p>
+<div id="legend"></div><div id="scale"></div><p>Grey indicates no estimate for the selected sign or metric. Opposite signs can cancel in a mean.</p>
 <button id="save">Save matrix PNG</button></section>
 <section><h2>Inspect a bin</h2><div id="info">Hover over the matrix. Click to pin a bin and click again to release it.</div>
 <p>Use this rank range with the visualisation command to inspect a smaller region.</p><code id="range"></code></section>
 <section><h2>Interpretation</h2><p>β is the estimated log-odds coefficient. Neighbour estimates share a local working model. Regions connect occupied bins at the selected resolution. The largest absolute effect identifies a pair for inspection. It does not establish direct interaction.</p>
 <p>Unknown or unchecked positions can hide proximity. Axis order summarises gene neighbourhoods. Distances come from measured physical gaps.</p></section></aside></main>
+<section id="browser"><h2>Association details</h2><p id="note"></p>
+<div id="tools" hidden><select id="level" aria-label="Detail level"><option>Gene families</option><option>Unitig pairs</option></select>
+<button id="clear">All visible bins</button> <button id="previous">Previous</button> <button id="next">Next</button> <small id="page"></small></div>
+<table id="results"></table></section>
 <script>
 "use strict";
 const meta = /*META*/, tiles = [/*TILES*/];
-const el = id => document.getElementById(id), canvas=el("view"), ctx=canvas.getContext("2d");
-const W=canvas.width=meta.width,H=canvas.height=meta.height, lookup=new Map();
+const el = id => document.getElementById(id);
+const data=/*DETAILS*/, W=meta.width,H=meta.height,lookup=new Map();
+const stack=[];
+let box=[0,0,W,H],pin=null,drag=null;
+function inside(k){
+  const x=k%W,y=Math.floor(k/W);
+  return x>=box[0]&&x<box[2]&&y>=box[1]&&y<box[3];
+}
 for(const t of tiles) lookup.set(t[0]*W+t[1],t);
 const fmt=v=>v.toLocaleString("en-US",{maximumSignificantDigits:4});
 el("cutoff").textContent="Minimum observed gap > "+meta.distal_bp.toLocaleString()+" bp";
 const amount=(n,label)=>n.toLocaleString()+" "+label+(n===1?"":"s");
 el("summary").textContent=amount(meta.fits,"estimated pair")+" · "+amount(meta.failed,"failed fit")+" in view";
-el("axes").textContent="Row ranks "+meta.rows[0]+"–"+(meta.rows[1]-1)+"   /   Column ranks "+meta.columns[0]+"–"+(meta.columns[1]-1);
 function draw(){
-  const m=Number(el("metric").value);
+  const split=el("metric").value==="split",m=split?4:Number(el("metric").value);
+  const [x,y,right,bottom]=box;
+  const edge=(bounds,i,n)=>bounds[0]+Math.ceil(i*(bounds[1]-bounds[0])/n);
+  el("axes").textContent="Rows "+edge(meta.rows,y,H)+"–"+(edge(meta.rows,bottom,H)-1)+
+    " / Columns "+edge(meta.columns,x,W)+"–"+(edge(meta.columns,right,W)-1);
+  el("back").disabled=!stack.length;
   const unsigned=m!==3 && m!==4;
   let limit=0;
-  for(const t of tiles)limit=Math.max(limit,Math.abs(t[m]));
+  for(const t of tiles)if(inside(t[0]*W+t[1]))limit=Math.max(limit,Math.abs(t[m]));
   limit=limit||1;
   el("legend").style.background=unsigned?"linear-gradient(90deg,#fffaf2,#13685c)":"linear-gradient(90deg,#175b9a,#fffaf2,#b52d1f)";
   el("scale").innerHTML="<span>"+(unsigned?"0":fmt(-limit))+"</span><span>"+(unsigned?"log scale":"0")+"</span><span>"+fmt(limit)+"</span>";
-  ctx.fillStyle="#d9e1e1";ctx.fillRect(0,0,W,H);
-  for(const t of tiles){
-    const end=unsigned?[19,104,92]:t[m]<0?[23,91,154]:[181,45,31];
-    const f=unsigned?Math.log1p(t[m])/Math.log1p(limit):Math.abs(t[m])/limit;
-    ctx.fillStyle="rgb("+[255,250,242].map((v,i)=>Math.round(v+(end[i]-v)*f)).join(",")+")";
-    ctx.fillRect(t[1],t[0],1,1);
+  el("plots").replaceChildren();
+  for(const field of split?[21,26]:[m]){
+    const panel=document.createElement("div"),title=document.createElement("h2"),c=document.createElement("canvas");
+    title.textContent=split?(field===21?"Positive β · maximum":"Negative β · minimum"):el("metric").selectedOptions[0].text;
+    if(split)title.style.color=field===21?"#b52d1f":"#175b9a";
+    c.setAttribute("aria-label",title.textContent);
+    c.width=right-x;c.height=bottom-y;
+    panel.append(title,c);el("plots").append(panel);
+    const ctx=c.getContext("2d");
+    ctx.fillStyle="#d9e1e1";ctx.fillRect(0,0,c.width,c.height);
+    for(const t of tiles){
+      if(!inside(t[0]*W+t[1])||t[field]==="")continue;
+      const v=t[field],end=unsigned?[19,104,92]:v<0?[23,91,154]:[181,45,31];
+      const f=unsigned?Math.log1p(v)/Math.log1p(limit):Math.abs(v)/limit;
+      ctx.fillStyle="rgb("+[255,250,242].map((a,i)=>Math.round(a+(end[i]-a)*f)).join(",")+")";
+      ctx.fillRect(t[1]-x,t[0]-y,1,1);
+    }
+    function point(e){
+      const b=c.getBoundingClientRect();
+      return [x+Math.max(0,Math.min(c.width-1,Math.floor((e.clientX-b.left)*c.width/b.width))),
+              y+Math.max(0,Math.min(c.height-1,Math.floor((e.clientY-b.top)*c.height/b.height)))];
+    }
+    c.onpointermove=e=>{if(pin===null&&!drag)inspect(...point(e))};
+    c.onpointerdown=e=>{drag=point(e);c.setPointerCapture(e.pointerId)};
+    c.onpointercancel=()=>drag=null;
+    c.onpointerup=e=>{
+      if(!drag)return;
+      const [a,b]=drag,[j,i]=point(e);drag=null;
+      if(a!==j||b!==i){
+        stack.push(box);box=[Math.min(a,j),Math.min(b,i),Math.max(a,j)+1,Math.max(b,i)+1];
+        reset();draw();
+      }else{
+        pin=pin===i*W+j?null:i*W+j;inspect(j,i);refresh();
+      }
+    };
   }
 }
 function span(bounds,i,n){
   const at=x=>bounds[0]+Math.ceil(x*(bounds[1]-bounds[0])/n);
   return at(i)+":"+at(i+1);
 }
-function inspect(e){
-  const box=canvas.getBoundingClientRect();
-  const i=Math.min(H-1,Math.floor((e.clientY-box.top)*H/box.height));
-  const j=Math.min(W-1,Math.floor((e.clientX-box.left)*W/box.width));
+function inspect(j,i){
   const t=lookup.get(i*W+j);
   el("range").textContent="--region "+span(meta.rows,i,H)+","+span(meta.columns,j,W);
-  el("info").textContent=t? amount(t[2],"pair")+" in region "+t[15]+
-    "\n"+t[11]+" positive · "+t[12]+" negative\n"+t[13]+" neighbour estimates"+"\nMean β "+fmt(t[3])+
-    "\nLargest |β| pair\nPredictor locus "+t[5]+" → response "+t[6]+"\nβ "+fmt(t[4])+
-    " · "+t[7].toLocaleString()+" bp\n"+t[8]+" measured · "+t[9]+" unknown\n"+t[10]+" unchecked\n"+t[16]+
-    (t[17]!==""?" · anchor "+t[17]+" · "+t[18]+" changes":"")+
-    "\n"+(t[19]||"Unassigned")+" / "+(t[20]||"Unassigned"):"No estimates";
+  const peak=k=>t[k]===""?"": "\nβ "+fmt(t[k])+" · loci "+t[k+1]+" → "+t[k+2]+
+    "\n"+(t[k+3]||"Unassigned")+" / "+(t[k+4]||"Unassigned");
+  el("info").textContent=(pin===null?"":"Pinned · ")+(t?amount(t[2],"pair")+" in region "+t[15]+
+    "\n"+t[11]+" positive · "+t[12]+" negative"+peak(21)+peak(26)+
+    "\nMean β "+fmt(t[3])+" · "+t[13]+" neighbour estimates"+
+    "\nLargest |β| pair "+t[5]+" → "+t[6]+" · "+t[16]+
+    "\n"+t[7]+" bp · "+t[8]+" measured · "+t[9]+" unknown · "+t[10]+" unchecked"+
+    (t[17]!==""?"\nAnchor "+t[17]+" · "+t[18]+" changes":""):"No estimates");
 }
-let pinned=false;
-canvas.onpointermove=e=>{if(!pinned)inspect(e)};
-canvas.onclick=e=>{pinned=!pinned;inspect(e);canvas.style.outline=pinned?"2px solid #13685c":""};
+function reset(){
+  pin=null;el("range").textContent="";el("info").textContent="Click a bin to inspect both signs and filter the table below.";
+  refresh();
+}
+el("back").onclick=()=>{box=stack.pop();reset();draw()};
 el("metric").onchange=draw;
-el("save").onclick=()=>{const a=document.createElement("a");a.href=canvas.toDataURL();a.download="kovar-matrix.png";a.click()};
-draw();
+el("save").onclick=()=>{
+  const panels=[...document.querySelectorAll("canvas")],out=document.createElement("canvas");
+  const w=800;out.width=(w+20)*panels.length+20;out.height=w+105;
+  const ctx=out.getContext("2d");ctx.imageSmoothingEnabled=false;ctx.fillStyle="white";ctx.fillRect(0,0,out.width,out.height);
+  ctx.fillStyle="#162f37";ctx.font="20px system-ui";
+  panels.forEach((c,i)=>{const x=20+i*(w+20);ctx.fillText(c.getAttribute("aria-label"),x,32);ctx.drawImage(c,x,50,w,w)});
+  ctx.font="16px system-ui";ctx.fillText(el("axes").textContent+"     Scale "+[...el("scale").children].map(e=>e.textContent).join("   "),20,w+82);
+  const a=document.createElement("a");a.href=out.toDataURL();a.download="kovar-matrix.png";a.click();
+};
+let rows=[],page=0,headers=[];
+function family(id){return data.loci[id].family||"Unassigned locus "+id}
+function unit(id){
+  const l=data.loci[id],seq=data.sequences[l.unitig],node=document.createElement("div");
+  node.textContent=family(id)+" · locus "+id+" · unitig "+(l.unitig??"—")+
+    (l.copy?" · copy "+l.copy:"")+" · pattern "+(l.pattern??"—")+
+    (l.complement!=null?" · complement of "+l.complement:"");
+  if(seq){
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    summary.textContent="Sequence ("+seq.length+" bp)";
+    details.append(summary,document.createTextNode(seq));node.append(details);
+  }
+  return node;
+}
+function paginate(){
+  const table=el("results");table.replaceChildren();
+  const head=table.insertRow();
+  for(const h of headers){const th=document.createElement("th");th.textContent=h;head.append(th)}
+  for(const r of rows.slice(page*25,page*25+25)){
+    const tr=table.insertRow();
+    const values=el("level").selectedIndex?[unit(r[0]),unit(r[1]),r[2],r[3],r[4]]:r;
+    for(const v of values)tr.insertCell().append(v);
+  }
+  el("page").textContent=rows.length?(page*25+1)+"–"+Math.min(rows.length,(page+1)*25)+" of "+rows.length:"No pairs";
+  el("previous").disabled=!page;el("next").disabled=(page+1)*25>=rows.length;
+}
+function refresh(){
+  if(!data){
+    el("note").textContent=meta.fits>meta.detail_limit?
+      "Regenerate with a smaller --region or increase --detail-limit to embed all pairs in that view.":
+      "No fitted pairs with locus annotations available.";return;
+  }
+  el("tools").hidden=false;
+  el("note").textContent=(pin===null?"Visible bins":"Pinned bin")+" · Each locus pair is counted once. Complementary patterns in this view have opposite calls at every callable sample and identical missingness. They may represent a single contrast.";
+  page=0;
+  const pairs=data.pairs.filter(r=>pin===null?r[5].some(inside):r[5].includes(pin));
+  if(el("level").selectedIndex){
+    headers=["Predictor","Response","β","Fit","Gap (bp)"];
+    rows=pairs.sort((a,b)=>Math.abs(b[2])-Math.abs(a[2]));
+  }else{
+    headers=["Family A","Family B","Locus pairs","Distinct pattern pairs","Positive","Peak β (+)","Negative","Peak β (−)"];
+    const groups=new Map();
+    for(const [u,v,beta] of pairs){
+      const names=[family(u),family(v)].sort(),key=JSON.stringify(names);
+      if(!groups.has(key))groups.set(key,{names,n:0,patterns:new Set(),pos:0,neg:0,max:0,min:0});
+      const g=groups.get(key),a=data.loci[u].pattern,b=data.loci[v].pattern;
+      g.n++;g.pos+=beta>0;g.neg+=beta<0;g.max=Math.max(g.max,beta);g.min=Math.min(g.min,beta);
+      if(a==null||b==null)g.unknown=true;
+      else g.patterns.add(Math.min(a,b)+":"+Math.max(a,b));
+    }
+    rows=[...groups.values()].sort((a,b)=>b.n-a.n).map(g=>[...g.names,g.n,g.unknown?"—":g.patterns.size,g.pos,g.max||"—",g.neg,g.min||"—"]);
+  }
+  paginate();
+}
+el("clear").onclick=reset;
+el("level").onchange=refresh;
+el("previous").onclick=()=>{page--;paginate()};
+el("next").onclick=()=>{page++;paginate()};
+reset();draw();
 </script></html>

@@ -7,6 +7,10 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 3 now shows synchronized positive and negative peak panels. Family
+  and unitig inspection embeds sequences for up to 50,000 fitted pairs by
+  default. Use --detail-limit 0 to omit the detailed records.
+
 - Tool 1 can resume complete placement checkpoints from 0.9.6 commit
   `d47c1f3` with [a reviewed conflict list](docs/three_tools.md#resume-after-reviewing-conflicting-placements).
   The list must match the observed conflicts exactly. Mask affected calls,
