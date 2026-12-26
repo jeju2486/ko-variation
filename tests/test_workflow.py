@@ -231,6 +231,59 @@ class Reconstruction(unittest.TestCase):
                 row, = calculate.measure(data, work, None)
             self.assertEqual(row[7:], (38,3,1,1,1,0,2))
 
+    def test_reviewed_conflicts_resume_from_096_without_search(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root/"out"
+            cmd = example(root, dict(a="ABXCDEFXGH", b="ABXCD", c="EFXGH", d="ABCD"),
+                          complete=False) + ["--out", str(out), "--local-absence"]
+            (root/"input.fa").write_text(">a\nA\n>b\nC\n>c\nC\n>d\nA\n")
+            with self.assertRaisesRegex(ValueError, "contradicts"):
+                reconstruct.main(cmd)
+            original = (out/"original.npy").read_bytes()
+            identity = out/"reconstruction_identity.json"
+            previous = json.loads(identity.read_text())
+            previous["code"]["reconstruct"] = reconstruct.PREVIOUS_RECONSTRUCT[0]
+            identity.write_text(json.dumps(previous))
+            audit = root/"check.tsv"
+            header = "sample\thit_but_A\texample_unitig_ids_0based\n"
+            tail = "b\t0\t-\nc\t0\t-\nd\t0\t-\n# summary\n"
+            resume = cmd + ["--resume", "--reviewed-conflicts", str(audit)]
+            with patch.object(reconstruct, "locate", side_effect=AssertionError("remapped")):
+                audit.write_text(header+"a\t2\t0\n"+tail)
+                with self.assertRaisesRegex(ValueError, "incomplete conflict"):
+                    reconstruct.main(resume)
+                audit.write_text(header+"a\t1\t1\n"+tail)
+                with self.assertRaisesRegex(ValueError, "differ from the reviewed"):
+                    reconstruct.main(resume)
+                self.assertEqual(json.loads(identity.read_text()), previous)
+                audit.write_text(header+"a\t1\t0\n"+tail)
+                with self.assertRaisesRegex(ValueError, "Incompatible"):
+                    reconstruct.main([v for v in resume if v != "--local-absence"])
+                path = out/".placements"/"0.npy"
+                checkpoint = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing placement"):
+                    reconstruct.main(resume)
+                path.write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "Corrupt placement"):
+                    reconstruct.main(resume)
+                path.write_bytes(checkpoint)
+                reconstruct.main(resume)
+                reconstruct.main(cmd+["--resume"])
+            self.assertEqual((out/"original.npy").read_bytes(), original)
+            self.assertEqual(read(out/"placement_conflicts.tsv.gz"), [{"sample":"a", "unitig":"0"}])
+            calls = read(out/"presence_absence.tsv.gz")
+            self.assertEqual([(r["a"],r["b"],r["c"],r["d"]) for r in calls],
+                             [("NA","1","NA","0"), ("NA","NA","1","0")])
+            occ = np.fromfile(out/"occurrences.bin", dtype=OCCURRENCE)
+            self.assertEqual(occ["locus"][occ["sample"] == 0].tolist(), [-1,-1])
+            self.assertFalse(np.load(out/"placed_contig.npy")[:, 0].any())
+            self.assertTrue(np.load(out/"placed_contig.npy")[:, 1:].any())
+            summary = json.loads((out/"reconstruction_summary.json").read_text())
+            self.assertEqual(summary["placement_conflicts"], 1)
+
     def test_contradiction_and_restart_from_placements(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:

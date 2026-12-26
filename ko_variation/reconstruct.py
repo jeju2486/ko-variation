@@ -23,6 +23,34 @@ from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, records, write_gzip
 
 
+# d47c1f3 (0.9.6), LF and CRLF. Its placement records and sample order are
+# unchanged. Never relax the fingerprints of other modules or any input.
+PREVIOUS_RECONSTRUCT = (
+    "320ba4a156ee692d75235c3b0354432ee50e14a6689871a4c0a2caabd8458344",
+    "2401d27fc727ad766c183f3621ed82b118817a312df5efc0a9c5a223d8056852",
+)
+
+
+def reviewed_conflicts(path, samples):
+    """Require every sample and every conflicting ID, including repeated IDs across samples."""
+    reviewed = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader((line for line in stream if not line.startswith("#")), delimiter="\t")
+        required = {"sample", "hit_but_A", "example_unitig_ids_0based"}
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError("Expected a placement audit TSV with sample, hit_but_A and example_unitig_ids_0based")
+        for row in reader:
+            sample = row["sample"]
+            raw = row["example_unitig_ids_0based"]
+            ids = [] if raw == "-" else [int(x) for x in raw.split(",")]
+            if sample in reviewed or len(set(ids)) != len(ids) or len(ids) != int(row["hit_but_A"]):
+                raise ValueError(f"Duplicate sample or incomplete conflict list for {sample}")
+            reviewed[sample] = sorted(ids)
+    if set(reviewed) != set(samples):
+        raise ValueError("Placement audit does not cover the same samples as the FASTA")
+    return reviewed
+
+
 def sources(path, samples):
     if path.is_file():
         found = lc.manifest(path, set(samples))
@@ -93,8 +121,9 @@ def locate(args, samples, inputs, scratch, cache, sequences, matcher):
                 print(f"[reconstruct] located {n}/{len(pending)} remaining samples ({sample})", flush=True)
 
 
-def gather(cache, out, samples, original, inputs):
+def gather(cache, out, samples, original, inputs, reviewed=None):
     coverage = {}
+    conflicts = {}
     contexts, edges, families = {nh.EMPTY: 0}, Counter(), set()
     contigs, files, offsets, translations, diagnostics = [], [], [], [], []
     for i, sample in enumerate(samples):
@@ -105,8 +134,18 @@ def gather(cache, out, samples, original, inputs):
         if digest(path) != meta["checksum"]:
             raise ValueError(f"Corrupt placement checkpoint for {sample}")
         rows = np.load(path, mmap_mode="r")
-        if not original[i, rows["unitig"]].all():
-            raise ValueError(f"An assembly hit contradicts a FASTA absence in {sample}")
+        unitigs = rows["unitig"]
+        if len(rows) and (unitigs.min() < 0 or unitigs.max() >= original.shape[1]
+                          or np.any(rows["sample"] != i)):
+            raise ValueError(f"Invalid placement IDs for {sample}")
+        extra = np.unique(unitigs[~original[i, unitigs]]).tolist()
+        if reviewed is None and extra:
+            raise ValueError(f"An assembly hit contradicts a FASTA absence in {sample}. "
+                             "Review the placement audit before resuming with --reviewed-conflicts.")
+        if reviewed is not None and extra != reviewed[sample]:
+            raise ValueError(f"Placement conflicts differ from the reviewed audit for {sample}")
+        for uid in extra:
+            conflicts.setdefault(uid, []).append(i)
         files.append(rows)
         offsets.append(len(contigs)+1)
         for name, size, circular in meta["contigs"]:
@@ -122,13 +161,18 @@ def gather(cache, out, samples, original, inputs):
                             meta["genes"], meta["anchors"], meta["hits"]))
     if not families:
         raise ValueError("No unique Panaroo CDS placements. Check sample IDs and assembly versions.")
+    write_gzip(out / "placement_conflicts.tsv.gz", ["sample", "unitig"],
+               ((samples[i], uid) for uid, indices in sorted(conflicts.items()) for i in indices))
+    if conflicts:
+        print(f"[reconstruct] masking {sum(map(len, conflicts.values()))} reviewed sample-unitig "
+              f"conflicts across {len(conflicts)} unitigs", flush=True)
     write_gzip(out / "samples.tsv.gz",
                ["id", "sample", "complete", "unchecked", "gene_records", "unique_anchors", "hits"], diagnostics)
     write_gzip(out / "contigs.tsv.gz", ["id", "sample", "name", "length", "circular"], contigs)
     write_gzip(out / "contexts.tsv.gz", ["id", "family", "left_nearest_first", "right_nearest_first"],
                ((i, c, ",".join(l), ",".join(r)) for (c, l, r), i in contexts.items()))
     np.save(out / "circles.npy", np.array([0]+[c[3] if c[4] else 0 for c in contigs], dtype=np.int64))
-    return files, offsets, translations, list(contexts), nh.family_order(edges, families), coverage
+    return files, offsets, translations, list(contexts), nh.family_order(edges, families), coverage, conflicts
 
 
 def blocks(files, offsets, translations, width):
@@ -224,7 +268,7 @@ def baseline(original):
 
 
 def emit(out, samples, inputs, original, sequences, gathered):
-    files, offsets, translations, contexts, ranks, coverage = gathered
+    files, offsets, translations, contexts, ranks, coverage, conflicts = gathered
     complete = np.array([inputs[s][1] for s in samples])
     counts = Counter()
     evidence = np.zeros(len(EVIDENCE), dtype=np.int64)
@@ -250,10 +294,21 @@ def emit(out, samples, inputs, original, sequences, gathered):
             batch = []
             for j, (lo, hi) in enumerate(zip(cuts, cuts[1:])):
                 u = start+j
-                calls, prototypes, inferred = assign(rows[lo:hi], classify, original[:, u], complete, len(order))
+                hits = rows[lo:hi]
+                masked = conflicts.get(u)
+                if masked:
+                    # Conflicting copies cannot seed prototypes or supply coordinates.
+                    trusted = original[hits["sample"], u]
+                    active = hits[trusted]
+                else:
+                    active = hits
+                calls, prototypes, inferred = assign(active, classify, original[:, u], complete, len(order))
                 if coverage and len(prototypes) > 1:
                     counts["locally_absent"] += local_absences(
-                        calls, prototypes, rows[lo:hi], len(sequences[u]), coverage)
+                        calls, prototypes, active, len(sequences[u]), coverage)
+                if masked:
+                    hits[trusted] = active
+                    calls[:, masked] = -1
                 counts["unplaced_consensus_calls"] += int(inferred.sum())
                 counts["split_unitigs"] += int(len(prototypes) > 1)
                 counts["unanchored_unitigs"] += int(prototypes[0] == nh.EMPTY)
@@ -285,6 +340,8 @@ def emit(out, samples, inputs, original, sequences, gathered):
                ((i, locus, order[locus]) for i, locus in enumerate(np.argsort(order, kind="stable"))))
     write_gzip(out / "missingness.tsv.gz", ["sample", "missing"], zip(samples, na_per_sample))
     return dict(counts, loci=len(order), unitigs=len(sequences), samples=len(samples),
+                placement_conflicts=sum(map(len, conflicts.values())), conflicting_unitigs=len(conflicts),
+                conflicting_samples=len({i for indices in conflicts.values() for i in indices}),
                 reconstructed_unfiltered=pattern_totals(patterns, incomplete),
                 missing_calls=int(na_per_sample.sum()), occurrences=int(evidence.sum()),
                 evidence={k: int(n) for k, n in zip(EVIDENCE, evidence)})
@@ -299,7 +356,11 @@ def main(argv=None):
     parser.add_argument("--local-absence", action="store_true",
                         help="Infer draft intergenic zeros only between intact, unique flanks")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--reviewed-conflicts", type=Path, metavar="TSV",
+                        help="Resume from complete placements only. Mask exactly the reviewed audit conflicts.")
     args = parser.parse_args(argv)
+    if args.reviewed_conflicts and not args.resume:
+        parser.error("--reviewed-conflicts requires --resume")
     if args.threads < 1:
         parser.error("Use a positive thread count")
     started = time.monotonic()
@@ -314,12 +375,28 @@ def main(argv=None):
                                 for s, (p, complete, circles) in inputs.items()},
                     code=fingerprints("dataset", "reconstruct", "neighbourhood", "locus_calls", "discovery_store", "locus_index"),
                     matcher=version("pyahocorasick"), numpy=np.__version__)
-    with output_dir(out, "reconstruction", identity, args.resume):
+    identity_path = out / "reconstruction_identity.json"
+    reviewed = None
+    expected = identity
+    if args.reviewed_conflicts:
+        reviewed = reviewed_conflicts(args.reviewed_conflicts, samples)
+        if not identity_path.is_file():
+            raise ValueError("No reconstruction identity for placement-only resume")
+        previous = read_json(identity_path)["code"]["reconstruct"]
+        if previous in PREVIOUS_RECONSTRUCT:
+            expected = dict(identity, code=dict(identity["code"], reconstruct=previous))
+    with output_dir(out, "reconstruction", expected, args.resume):
         if (out / "manifest.json").exists():
             dataset(out)
             print(f"[reconstruct] verified completed dataset {out}")
             return 0
         cache = out / ".placements"
+        if reviewed is not None:
+            for i, sample in enumerate(samples):
+                if not all((cache / f"{i}.{ext}").is_file() for ext in ("json", "npy")):
+                    raise ValueError(f"Missing placement checkpoint for {sample}. Assembly search disabled.")
+            print(f"[reconstruct] reusing {len(samples)}/{len(samples)} placement checkpoints "
+                  "(assembly search disabled)", flush=True)
         cache.mkdir(exist_ok=True)
         sequences, matcher = lc.matcher(args.unitigs)
         with tempfile.TemporaryDirectory(dir=out) as temp:
@@ -330,13 +407,21 @@ def main(argv=None):
                     raise ValueError(f"{s}: original FASTA width disagrees with unitig catalogue")
                 original[i] = np.frombuffer(row, dtype="u1") == ord("C")
             print(f"[reconstruct] {len(samples)} samples, {len(sequences):,} original unitigs", flush=True)
-            locate(args, samples, inputs, scratch, cache, sequences, matcher)
+            if reviewed is None:
+                locate(args, samples, inputs, scratch, cache, sequences, matcher)
             del matcher
+            # A stopped run must remain auditable without running the search again.
             write_gzip(out / "unitigs.tsv.gz", ["unitig", "sequence"], enumerate(sequences))
             np.save(out / "original.npy", np.packbits(original, axis=1))
+            print("[reconstruct] verifying placement checkpoints", flush=True)
+            gathered = gather(cache, out, samples, original, inputs, reviewed)
+            if expected is not identity:
+                # Upgrade only after all checks pass, while holding the output lock.
+                atomic_json(identity_path, identity)
             original_counts = baseline(original)
             print("[reconstruct] resolving population neighbourhoods", flush=True)
-            summary = emit(out, samples, inputs, original, sequences, gather(cache, out, samples, original, inputs))
+            summary = emit(out, samples, inputs, original, sequences, gathered)
+            del gathered
         print("[reconstruct] indexing placements and similar patterns", flush=True)
         summary["index"] = locus_index.build(out, (summary["loci"], len(samples)))
         summary["original_unfiltered"] = original_counts

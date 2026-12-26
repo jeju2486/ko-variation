@@ -8,6 +8,7 @@ assignment diagnostics before starting a large search. The graph-based
 See [bounded search, neighbour estimates and indexed views](accelerated_loci.md)
 for the accelerated workflow, new output fields and validation limits. Existing
 completed datasets remain readable. Use fresh outputs after changing code.
+The placement-only recovery below supports one specific earlier reconstruction version.
 
 ## Install
 
@@ -41,6 +42,33 @@ python -m json.tool reconstructed/reconstruction_summary.json
 Start in a fresh directory. Redirected `.log` files and desktop metadata are ignored. To continue an interrupted run, repeat the command
 with `--resume`. Matching completed samples are reused and cohort-wide assignment
 is rebuilt. A completed dataset is verified on resume. Keep all files together.
+
+### Resume after reviewing conflicting placements
+
+An exact hit for a FASTA absence stops ordinary reconstruction. Check sample
+order, unitig columns and assembly versions before accepting any discrepancies.
+For a reviewed run with all per-sample checkpoints, repeat the original Tool 1
+command with `--resume --reviewed-conflicts kovar_placement_check.tsv`.
+Keep the same input paths, output directory, environment and absence policy.
+
+The tab-separated audit must include one row per sample with columns
+`sample`, `hit_but_A` (distinct count) and `example_unitig_ids_0based`
+(all conflicting zero-based IDs separated by commas, or `-` for none).
+Additional columns and lines starting with `#` are ignored. A truncated list
+of examples cannot authorise masking. Every list must exactly match the
+conflicts recomputed from the original calls and saved placements.
+
+This mode never searches assemblies. It still reads inputs to verify their
+digests and checks the cached placement arrays. A missing checkpoint stops
+the run. In addition to the current code it recognises the Tool 1 fingerprint
+from 0.9.6 commit `d47c1f3`. Other identity checks remain in force.
+Repeat the same recovery command if interrupted. After successful publication
+the normal cleanup releases the temporary placement files.
+
+Each reviewed sample–unitig combination becomes NA across all its loci.
+Its hits remain unresolved in the occurrence table and contribute neither
+prototype support nor measured distances. Original calls stay unchanged.
+The summary counts conflicting combinations, distinct samples and unitigs.
 
 ### Required inputs
 
@@ -91,7 +119,7 @@ s3	-	0
    plus up to eight neighbouring families in each direction. The initial
    comparison uses the nearest three. Orient
    the neighbourhood to the unitig. Preserve both coding and intergenic hits.
-   Every observed match must agree with the original presence/absence calls.
+   Matches must agree with the original calls except for explicitly reviewed conflicts.
 3. For each sequence, compare neighbourhoods across all isolates, including
    when no isolate has two copies. Start with two-sided contexts, ordered by
    observed support and then family names. Compatible contexts can share a
@@ -105,7 +133,7 @@ s3	-	0
    positive may be assigned by consensus. Multiple plausible slots or multiple
    claims to one slot remain ambiguous. If an entire sequence has no usable
    context, preserve it in the catalogue with unresolved positive calls.
-5. An original A supplies zeros for all corresponding slots. For an original C,
+5. An original A supplies zeros for all corresponding slots unless masked by review. For an original C,
    a resolved slot receives 1. Unused slots receive 0 only for an explicitly
    complete assembly with at least one hit and every hit assigned uniquely.
    Other uncertain calls receive NA. An optional
@@ -129,6 +157,7 @@ a measured physical gap. Numeric IDs are local to this dataset.
 | `contexts.tsv.gz`, `contigs.tsv.gz` | Observed neighbourhoods and sample-specific contigs |
 | `genomic_order.tsv.gz` | Display ranks from population-supported gene adjacencies |
 | `original.npy` | Original packed presence in sample-by-unitig order |
+| `placement_conflicts.tsv.gz` | One row per masked sample and original zero-based unitig ID |
 | `presence.bin`, `missing.bin` | Row-major packed bits, one byte-aligned row per locus, most significant bit first |
 | `occurrences.bin` | Individual hits, including unresolved copies, linked to sample and context IDs |
 | `manifest.json` | Schema, sample order, record layout, evidence codes and product digests |

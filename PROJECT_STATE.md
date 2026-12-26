@@ -7,6 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 1 can resume complete placement checkpoints from 0.9.6 commit
+  `d47c1f3` with [a reviewed conflict list](docs/three_tools.md#resume-after-reviewing-conflicting-placements).
+  The list must match the observed conflicts exactly. Mask affected calls,
+  retain original calls and exclude conflicting hits from locus assignment.
+  This recovery mode disables assembly search. Ordinary runs still stop on
+  unreviewed discrepancies.
 - Development 0.9.6 retires the integrated loci prototype and unused cache
   helper. Use the three commands for assembly-based analysis. Keep historical
   outputs with commit 29c336b. Discovery revision tiled-tree-2 is unchanged.
