@@ -8,6 +8,61 @@ outside the checkout, retaining identities, sample selections, checkpoints,
 comparison tables and figure source data. Numerical and candidate universes must
 match before comparing recovery percentages.
 
+## Synthetic publication benchmark
+
+From the development checkout with KOVAR installed, add the benchmark-only
+dependency and choose a new table path outside the repository.
+
+```bash
+python -m pip install psutil
+python -m benchmarks.publication_benchmark --out ../kovar-pilot.tsv
+```
+
+The default pilot uses seed 712 and 20 independent families per validity
+scenario. Increase `--replicates` for the intended precision of the family-wise
+error rate (FWER). For example, 1,000 families per scenario give a Monte Carlo
+standard error of about 0.007 at an FWER of 0.05. This runs 2,000 production
+calculations in addition to the six timed calculations. The script creates
+fresh temporary inputs and results for every family. It accepts no cohort
+or checkpoint paths. The only persistent output is one long-format TSV.
+
+All panels use 256 independent samples, a unit-length star tree, artificial
+positions 20,000 units apart, one worker and unchanged Tool 2 defaults
+(family alpha 0.05, Bonferroni correction, minimum cell count 20).
+The table reports proportions on a 0–1 scale and `NA` for undefined metrics.
+
+* **Global null and mixed families.** Each family starts with eight independent
+  fair binary variables. In mixed families, columns 1 and 3 copy columns 0 and
+  2 respectively, with independent flip probabilities 0.30 and 0.65.
+  These are the only two dependent pairs. All 28 pairs count toward the
+  family. Sensitivity, precision and false-positive rate pool production
+  discoveries across replicates before effect fitting. FWER counts families
+  with at least one false discovery. Its exact 95% binomial interval uses
+  independent families as the sampling units. Report score failures alongside
+  these rates. A small pilot cannot establish calibration.
+* **Clustered panels.** Nested sets of 1, 2 and 4 blocks each contain one
+  random pattern and 31 single-bit variants. Three targets differ from the
+  first pattern at 72, 96 and 184 positions before masking. Each block and
+  each target has a distinct single missing sample. These panels exercise
+  the incomplete-pattern path. They measure agreement with exhaustive
+  calculation separately from recovery of known truth. Inspect the direct,
+  incremental and bounded counts to see which paths ran.
+* **Effects and peaks.** Compare successfully fitted pairs shared by both modes.
+  Report missing, extra and failed pairs separately. The table includes mean
+  absolute error (MAE) over all matched fits and over neighbour estimates alone.
+  Peak preservation counts identical winning pairs across the union of occupied
+  signed bins in a 4 by 4 Tool 3 matrix, counting mirrored cells once. For
+  changed winners with both reference effects available, report the largest
+  absolute reference difference and count ties within 1e-8.
+* **Cost.** Each size has one fresh reference run followed by one production
+  run. Wall time covers the Tool 2 subprocess including startup and I/O.
+  The sampled peak sums resident memory across its process tree roughly every
+  20 ms. Shared pages can be counted repeatedly and short peaks can be missed.
+  Log–log time slopes across the three sizes are descriptive. Repeat the
+  timed experiment before making performance claims. These panels do not
+  establish asymptotic complexity, calibration under population structure,
+  or performance on real cohorts.
+
 ## Tool 2 decision and effect checks
 
 Run from an installed development checkout. Choose a new JSON report path.
