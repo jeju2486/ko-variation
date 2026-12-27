@@ -17,7 +17,7 @@ import numpy as np
 from . import locus_calls as lc
 from . import neighbourhood as nh
 from . import locus_index
-from .dataset import (EVIDENCE, OCCURRENCE, SCHEMA, dataset, fingerprints, incidental,
+from .dataset import (EVIDENCE, OCCURRENCE, REVISIONS, SCHEMA, dataset, fingerprints, incidental,
                       output_dir, read_json, version_option)
 from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, records, write_gzip
@@ -350,12 +350,15 @@ def emit(out, samples, inputs, original, sequences, gathered):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     version_option(parser)
-    for key in ("fasta", "unitigs", "panaroo", "assemblies", "out"):
-        parser.add_argument("--"+key, required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    inputs = ("fasta", "unitigs", "panaroo", "assemblies")
+    for key in inputs:
+        parser.add_argument("--"+key, type=Path)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--local-absence", action="store_true",
                         help="Infer draft intergenic zeros only between intact, unique flanks")
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--resume", action="store_true",
+                        help="Reuse placements, or verify a completed dataset with --out alone")
     parser.add_argument("--reviewed-conflicts", type=Path, metavar="TSV",
                         help="Resume from complete placements only. Mask exactly the reviewed audit conflicts.")
     args = parser.parse_args(argv)
@@ -363,13 +366,23 @@ def main(argv=None):
         parser.error("--reviewed-conflicts requires --resume")
     if args.threads < 1:
         parser.error("Use a positive thread count")
+    out = args.out.resolve()
+    supplied = [getattr(args, key) is not None for key in inputs]
+    if args.resume and not any(supplied) and not (args.reviewed_conflicts or args.local_absence):
+        if not (out / "manifest.json").is_file():
+            parser.error("Incomplete reconstruction. Supply the original inputs to resume.")
+        dataset(out)
+        print(f"[reconstruct] verified completed dataset {out}")
+        return 0
+    if not all(supplied):
+        parser.error("Supply --fasta, --unitigs, --panaroo and --assemblies together")
     started = time.monotonic()
     samples = [name for name, _ in records(args.fasta)]
     if not samples or len(samples) != len(set(samples)):
         raise ValueError("Expected unique, nonempty sample IDs")
     inputs = sources(args.assemblies, samples)
-    out = args.out.resolve()
-    identity = dict(schema=SCHEMA, local_absence=args.local_absence, fasta=digest(args.fasta), unitigs=digest(args.unitigs),
+    identity = dict(schema=SCHEMA, revision=REVISIONS["reconstruction"], local_absence=args.local_absence,
+                    fasta=digest(args.fasta), unitigs=digest(args.unitigs),
                     panaroo={k: digest(args.panaroo / k) for k in ("gene_data.csv", "gene_presence_absence.csv")},
                     assemblies={s: [digest(p) if p else None, complete, sorted(circles)]
                                 for s, (p, complete, circles) in inputs.items()},

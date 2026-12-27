@@ -21,5 +21,5 @@ implementation.
 KOVAR differs from these programs by treating another binary locus as the
 outcome for each candidate pair, deriving covariance from a required rooted
 tree, reusing exact/complement response patterns, and reporting one unordered
-pair. Its SPA is not a full SAIGE implementation, and its PQL calibration must
+pair. Current discovery runs with SPA disabled. PQL calibration must
 be established specifically for bacterial pangenome covariation.

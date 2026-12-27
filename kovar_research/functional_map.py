@@ -22,13 +22,13 @@ from urllib.parse import unquote
 import numpy as np
 import pandas as pd
 
-from ko_variation.annotation_inputs import main as annotate_main
-from ko_variation.checkpoint import fingerprint_file
+from kovar_research.annotation_inputs import main as annotate_main
+from kovar_research.checkpoint import fingerprint_file
 from ko_variation.discovery_store import atomic_json, write_gzip
-from ko_variation.functional_annotation import prepare_proteins
-from ko_variation.network import discovery_network_input, NODE_COLUMNS, EDGE_COLUMNS
-from ko_variation.network_display import export_gene_network
-from ko_variation.checkpoint import stage_identity, cache_matches, save_cache, file_signature
+from kovar_research.functional_annotation import prepare_proteins
+from kovar_research.network import discovery_network_input, NODE_COLUMNS, EDGE_COLUMNS
+from kovar_research.network_display import export_gene_network
+from kovar_research.checkpoint import stage_identity, cache_matches, save_cache, file_signature
 
 
 def recover_sample(source, destination, default_table):

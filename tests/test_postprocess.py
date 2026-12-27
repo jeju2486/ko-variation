@@ -2,8 +2,8 @@
 import unittest
 import numpy as np
 import pandas as pd
-from ko_variation.postprocess import SelectionConfig, select_distal_signals, fit_selected_effects
-from ko_variation.network import build_gene_network
+from kovar_research.postprocess import SelectionConfig, select_distal_signals, fit_selected_effects
+from kovar_research.network import build_gene_network
 
 
 class DownstreamSmokeTests(unittest.TestCase):

@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Development cleanup keeps the three assembly commands in the core.
+  Older command aliases and reports install from `./kovar_research`.
+  Historical SPA, the R wrapper and the MI/PC benchmark remain at eafaec0.
+  Tool 1 and Tool 2 now record stage compatibility revisions. Bump the
+  affected revision in dataset.py when changing saved-work semantics.
+  Preserve the original environment for runs made before this change.
+
 - Development 0.9.7 separates [per-run timing from saved search worker time](docs/accelerated_loci.md#reading-the-profile).
   Wide-batch fallbacks, individual Hamming distances and effect reuse are
   measured separately. A complete neighbour cutoff skips regrouping on resume.

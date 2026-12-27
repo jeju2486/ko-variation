@@ -44,7 +44,7 @@ If you already use a suitable conda/virtual environment, activate it and run
 network/phenotype dependencies can be installed with:
 
 ```bash
-python -m pip install '.[network,phenotype]'
+python -m pip install '.' './kovar_research[network,phenotype]'
 ```
 
 The portable runner is part of the source checkout; pip installs the Python

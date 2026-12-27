@@ -129,8 +129,12 @@ class Reconstruction(unittest.TestCase):
             out = root/"out"
             out.mkdir()
             (out/"run.log").write_text("running")
+            (out/"notes.md").write_text("keep")
             reconstruct.main(args+["--out", str(out)])
             self.assertNotIn("run.log", json.loads((out/"manifest.json").read_text())["products"])
+            self.assertNotIn("notes.md", json.loads((out/"manifest.json").read_text())["products"])
+            self.assertEqual(reconstruct.main(["--out", str(out), "--resume"]), 0)
+            self.assertEqual((out/"notes.md").read_text(), "keep")
             self.assertEqual([r["complete"] for r in read(out/"samples.tsv.gz")], ["0","1"])
             self.assertTrue(any(r["circular"]=="1" for r in read(out/"contigs.tsv.gz")))
             with manifest.open("a") as f:

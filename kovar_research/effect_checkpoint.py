@@ -13,6 +13,10 @@ import numpy as np
 
 from .checkpoint import run_fingerprint
 
+# Only imports and the glmm.py lookup changed when the package split.
+OLD_POSTPROCESS = "2cad915dcb24e979078a666e21071e24a67c18ca340e6ff9c5e7e2c3b646ac17"
+MOVED_POSTPROCESS = "d601b75b8298733cb9c23678a2211289f62edb17cf4c7f4f76a1e016c69ca4dc"
+
 EFFECT_COLUMNS = (
     "adjusted_beta", "adjusted_beta_se", "adjusted_odds_ratio",
     "adjusted_or_ci_low", "adjusted_or_ci_high", "alternative_tau",
@@ -75,7 +79,12 @@ class EffectCheckpoint:
             fingerprint = run_fingerprint(self.identity)
             if exists:
                 row = self.connection.execute("SELECT schema_version, fingerprint FROM metadata").fetchone()
-                if row is None or row[0] != 1 or row[1] != fingerprint:
+                accepted = {fingerprint}
+                code = self.identity.get("fitting_code", {})
+                if code.get("postprocess.py") == MOVED_POSTPROCESS:
+                    old = {**code, "postprocess.py": OLD_POSTPROCESS}
+                    accepted.add(run_fingerprint(dict(self.identity, fitting_code=old)))
+                if row is None or row[0] != 1 or row[1] not in accepted:
                     raise ValueError("Refit checkpoint inputs, fitting code or numerical settings do not match")
             else:
                 with self.connection:

@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from ko_variation.locus_annotation import create_geometry, qualify_reference, resolve_hits, annotate_work
-from ko_variation.network import build_gene_network
-from ko_variation.annotation_inputs import annotation_environment, main as annotation_main
-from ko_variation.pyseer_draft import filter_draft_hits
+from kovar_research.locus_annotation import create_geometry, qualify_reference, resolve_hits, annotate_work
+from kovar_research.network import build_gene_network
+from kovar_research.annotation_inputs import annotation_environment, main as annotation_main
+from kovar_research.pyseer_draft import filter_draft_hits
 
 
 class AnnotationEnvironmentTests(unittest.TestCase):
@@ -27,8 +27,8 @@ class AnnotationEnvironmentTests(unittest.TestCase):
             return str(Path(executable).parent/name)
         probe = subprocess.CompletedProcess([],0,stdout=json.dumps(dict(pyseer='fixture',pybedtools='fixture')),stderr='')
         with patch.dict(os.environ,{'PYTHONPATH':'must-not-leak'}), \
-             patch('ko_variation.annotation_inputs.shutil.which',side_effect=locate), \
-             patch('ko_variation.annotation_inputs.subprocess.run',return_value=probe) as run:
+             patch('kovar_research.annotation_inputs.shutil.which',side_effect=locate), \
+             patch('kovar_research.annotation_inputs.subprocess.run',return_value=probe) as run:
             environment, report = annotation_environment(executable)
         self.assertNotIn('PYTHONPATH',environment)
         self.assertEqual(run.call_args.kwargs['env'],environment)
@@ -49,9 +49,9 @@ class AnnotationEnvironmentTests(unittest.TestCase):
             argv = ['--selected',str(selected),'--fasta',str(fasta),'--unitigs',str(unitigs),
                     '--panaroo',str(panaroo),'--bakta',str(bakta),'--out',str(root/'output'),
                     '--pyseer-python',executable]
-            with patch('ko_variation.annotation_inputs.shutil.which',side_effect=locate), \
-                 patch('ko_variation.annotation_inputs.subprocess.run',return_value=probe), \
-                 patch('ko_variation.annotation_inputs.prepare_inputs',side_effect=AssertionError('late dependency check')):
+            with patch('kovar_research.annotation_inputs.shutil.which',side_effect=locate), \
+                 patch('kovar_research.annotation_inputs.subprocess.run',return_value=probe), \
+                 patch('kovar_research.annotation_inputs.prepare_inputs',side_effect=AssertionError('late dependency check')):
                 self.assertEqual(annotation_main(argv),2)
                 with self.assertRaises(ValueError) as error:
                     annotation_environment(executable)

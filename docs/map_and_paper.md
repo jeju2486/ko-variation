@@ -14,7 +14,7 @@ Use the development branch `codex/downstream-resume-progress` and install its
 optional network dependencies:
 
 ```bash
-python -m pip install -e '.[network]'
+python -m pip install -e '.' './kovar_research[network]'
 ```
 
 For **new unitig-to-gene annotation**, the existing mapping helper additionally
@@ -50,7 +50,7 @@ and the [Bioconda recipe](https://github.com/bioconda/bioconda-recipes/blob/mast
 To check that environment, optionally including a real 61-bp exact-match mapping:
 
 ```bash
-python -c 'import json; from ko_variation.annotation_inputs import annotation_environment; print(json.dumps(annotation_environment("/project/envs/pyseer/bin/python", smoke_test=True)[1], indent=2))'
+python -c 'import json; from kovar_research.annotation_inputs import annotation_environment; print(json.dumps(annotation_environment("/project/envs/pyseer/bin/python", smoke_test=True)[1], indent=2))'
 ```
 
 The smoke test runs actual Pyseer, BWA, `gff2bed` and BEDTools on a temporary
@@ -96,7 +96,7 @@ use a distinct `MAP_OUT` when plotting different discovery datasets separately.
 ## 1. Functional network from existing annotation
 
 ```bash
-python -m ko_variation.functional_map \
+python -m kovar_research.functional_map \
   --results /project/discovery/results \
   --annotation /project/annotation/locus_to_gene.tsv \
   --gene-catalog /project/annotation/gene_catalog.tsv \
@@ -135,7 +135,7 @@ When the original Bakta files were not copied, use `--gff-dir` instead of
 sample columns, with CDS records and an embedded `##FASTA` assembly section:
 
 ```bash
-python -m ko_variation.functional_map \
+python -m kovar_research.functional_map \
   --results /project/discovery/results \
   --unitigs /project/pangwes/graph.unitigs \
   --panaroo /project/panaroo/gene_presence_absence_roary.csv \
@@ -249,7 +249,7 @@ Functional assignment never adds/deletes a selected edge. See
 ## 3. Generate publication PNG/SVG figures
 
 ```bash
-python -m ko_variation.paper_plots \
+python -m kovar_research.paper_plots \
   --layout /project/plots/functional_map/map.layout.json \
   --out /project/plots/paper --focus mprF --dpi 300
 ```

@@ -5,7 +5,7 @@ Run from the repository root: python examples/downstream/reproduce.py
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from ko_variation.annotation_cli import main
+from kovar_research.annotation_cli import main
 
 
 def reproduce():

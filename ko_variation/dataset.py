@@ -1,5 +1,6 @@
 """Versioned files shared by the three independent commands."""
 from contextlib import closing, contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -10,6 +11,18 @@ from . import __version__
 from .discovery_store import atomic_json, digest
 
 SCHEMA = "kovar-loci-1"
+# Bump the corresponding revision when saved work can no longer be reused.
+REVISIONS = {"reconstruction": 1, "calculation": 1}
+# Original v0.9.7 LF and CRLF fingerprints of the three files changed here.
+# For unversioned checkpoints every other module still has to match exactly.
+LEGACY = {
+    "dataset": ("2da90c8de8bf5f97c05f871ace6a8cfdff0de033648f7782a6ca8a2fdb4b2c79",
+                "124ebf0c180dc57ee4719f219620bde189aaf5d219153d7e82763d60caaaab9f"),
+    "reconstruct": ("359bfdc3a1a70f5670953a2df34fcb45ea930696e521c311a1f665edbb57009d",
+                    "fc4a83f3301406bfca1bbfa2c41e707288cc99496e11a478cf5c918e51343da4"),
+    "calculate": ("917e3d7ee1264cc158343793ad74257fefb2736524036009bdc0dd353cacf728",
+                  "f725636c8baf8e94651aae59c54a1789ce03f9e935025d5523705ed434553c3d"),
+}
 # Zero-based identifiers. Negative locus means ambiguous. Contig IDs start at 1.
 OCCURRENCE = np.dtype([("unitig", "<i4"), ("sample", "<i4"), ("contig", "<i4"),
                        ("start", "<i8"), ("reverse", "?"), ("context", "<i4"),
@@ -32,24 +45,47 @@ def read_json(path):
 def incidental(path):
     """Desktop metadata and redirected logs are independent of run products."""
     return path.is_file() and (path.name in {".DS_Store", "Thumbs.db", "desktop.ini"}
-                               or path.suffix.lower() == ".log")
+                               or path.suffix.lower() in {".log", ".md", ".txt", ".out", ".err"})
 
 
-def has_outputs(folder):
-    return any(not incidental(p) for p in folder.iterdir())
+def compatible(previous, current):
+    """Keep exact input and setting checks. Source hashes record provenance."""
+    if "revision" not in previous:
+        if current["revision"] != 1:
+            return False
+        expected = dict(current)
+        del expected["revision"]
+        if "manifest" in expected:
+            expected["dataset"] = expected.pop("manifest")
+        code = dict(expected["code"])
+        for module, hashes in LEGACY.items():
+            old = previous.get("code", {}).get(module)
+            if module in code and old in hashes:
+                code[module] = old
+        return previous == dict(expected, code=code)
+
+    def contract(identity):
+        values = dict(identity)
+        values.pop("code")
+        values.pop("manifest", None)
+        for key in ("numpy", "scipy", "numba", "matcher"):
+            if values.get(key):
+                values[key] = values[key].split(".")[:2]
+        return values
+    return contract(previous) == contract(current)
 
 
 @contextmanager
 def output_dir(out, name, identity, resume):
     out.mkdir(exist_ok=True, parents=True)
     path = out / (name+"_identity.json")
-    if has_outputs(out) and not (resume and path.is_file()):
+    if not (resume and path.is_file()) and any(not incidental(p) for p in out.iterdir()):
         raise ValueError(f"Use an empty output directory or resume a {name} run")
     with closing(sqlite3.connect(out / ".coordinator.sqlite", timeout=0)) as lock:
         lock.execute("BEGIN EXCLUSIVE")
         if path.exists():
-            if read_json(path) != identity:
-                raise ValueError(f"Incompatible {name} inputs, code or settings. Use a fresh directory.")
+            if not compatible(read_json(path), identity):
+                raise ValueError(f"Incompatible {name} inputs, settings or revision. Use a fresh directory.")
         else:
             atomic_json(path, identity)
         yield
@@ -65,6 +101,13 @@ def dataset(folder, verify=None):
         if digest(folder / key) != manifest["products"][key]:
             raise ValueError(f"Reconstructed file changed: {key}")
     return manifest
+
+
+def dataset_key(manifest):
+    """Keep the locus mapping, calls and coordinates bound to each result."""
+    products = {k: v for k, v in manifest["products"].items() if k != "reconstruction_summary.json"}
+    payload = json.dumps(dict(manifest, products=products), sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def calculation_dataset(folder, use_order):

@@ -12,9 +12,9 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from ko_variation import postprocess
-from ko_variation.annotation_cli import main as annotation_main
-from ko_variation.checkpoint import stage_identity, cache_fields, cache_matches
+from kovar_research import postprocess
+from kovar_research.annotation_cli import main as annotation_main
+from kovar_research.checkpoint import stage_identity, cache_fields, cache_matches
 
 
 class DownstreamResumeTests(unittest.TestCase):

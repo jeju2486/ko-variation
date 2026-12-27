@@ -11,8 +11,8 @@ ko-variation-annotation --results kovar_results/ko_variation.tsv \
   --significance-threshold 0.05 --ld-distance 0
 ```
 
-The same command runs as `python -m ko_variation.annotation_cli`. Network exports
-require `pip install -e '.[network]'`; omit `--network` for effects alone.
+The same command runs as `python -m kovar_research.annotation_cli`. Network exports
+require `pip install -e '.' './kovar_research[network]'`; omit `--network` for effects alone.
 
 ## Refit checkpoints and progress
 
@@ -81,7 +81,7 @@ ko-variation-annotation --results downstream/selected.tsv \
   --network --missing-genes drop
 ```
 
-Install KOVAR with `pip install -e '.[network]'`. The mapping command additionally
+Install KOVAR with `pip install -e '.' './kovar_research[network]'`. The mapping command additionally
 requires Pyseer, BWA, bedtools and BEDOPS (`gff2bed`). Install Pyseer in the calling
 Python environment, or provide `--pyseer-python /path/to/python`; external
 executables must be on PATH. These native tools require a compatible Unix
@@ -310,7 +310,7 @@ refit checkpoints. The former `REDRAW_ONLY` wrapper route is replaced by this
 single redraw command.
 
 ```python
-from ko_variation.postprocess import SelectionConfig, select_distal_signals, fit_selected_effects
+from kovar_research.postprocess import SelectionConfig, select_distal_signals, fit_selected_effects
 
 signals = select_distal_signals(results, SelectionConfig(significance_threshold=0.05, ld_distance=0), annotation)
 effects = fit_selected_effects(signals, X, prepared_K)

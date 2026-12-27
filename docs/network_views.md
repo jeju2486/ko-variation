@@ -7,7 +7,7 @@ unchanged. This is a display update; it requires no KOVAR fitting or eggNOG run.
 ## Redraw an existing map
 
 ```bash
-python -m ko_variation.network_cli \
+python -m kovar_research.network_cli \
   --layout /project/plots/functional_map/map.html \
   --out /project/plots/functional_map/map_explorer
 ```

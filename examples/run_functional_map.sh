@@ -123,4 +123,4 @@ else
   args+=(--run-eggnog --emapper "${EGGNOG_EXEC:-emapper.py}" --eggnog-data-dir "${EGGNOG_DATA_DIR:-}")
 fi
 # The Python workflow validates dependencies and resumes completed stages.
-exec "$KOVAR_PYTHON" -m ko_variation.functional_map "${args[@]}"
+exec "$KOVAR_PYTHON" -m kovar_research.functional_map "${args[@]}"

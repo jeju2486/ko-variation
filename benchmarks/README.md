@@ -115,7 +115,7 @@ reconstruction, full-pipeline and resume cases. See the
 | Priority | Purpose | Programs |
 |---|---|---|
 | Essential | Dense versus tree nulls: convergence, score agreement, runtime and cache size | tree_null_benchmark.py |
-| Essential | MI versus tree-PC recovery, PC counts and retention | screen_benchmark.py, screen_benchmark_extend.py, plot_screen_benchmark.py |
+| Historical | MI versus tree-PC recovery and PC retention | Archived at commit eafaec0 |
 | Essential | Exact versus adaptive decisions and hierarchical/PC screening recovery | discovery_benchmark.py, plot_discovery_benchmark.py |
 | Supplementary figure | Wall time and result agreement for decision reuse and two-sided bounds | production_replay_benchmark.py |
 | Useful | Full beta refitting versus warm fitting and score approximation | beta_benchmark.py |
@@ -130,9 +130,8 @@ it does not rerun discovery or reuse a binary KOVAR beta as a MIC coefficient.
 The superseded alternative-eigensolver benchmark was retired; historical source
 remains available in Git. Preserve any result used by the manuscript externally.
 
-Functional maps, paper figures and progress inspection are installed tools:
+Install the optional research distribution for functional maps, paper figures and progress inspection with `python -m pip install -e . -e './kovar_research[network]'`. This supplies
 `ko-variation-functional-map`, `ko-variation-paper-plots`, `ko-variation-progress`.
-They remain available on the minimal publication branch.
 
 PC screening and representative hierarchy are approximate candidate searches.
 Their missed-hit rates require measurement; an adaptive score interval certifies

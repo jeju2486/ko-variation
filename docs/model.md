@@ -24,6 +24,5 @@ remain available. Full alternative PQL fits estimate beta for significant pairs
 with confirmed distal distance. Neither beta nor statistical significance proves
 phenotype-dependent interaction. Selected estimates may show selection bias.
 
-SPA helpers remain available to historical numerical comparisons; production
-v0.9.7 discovery uses SPA off. The old candidate-table scanner is reproducible
+Discovery uses ordinary score tests. The retired SPA helper is available at commit eafaec0. The old candidate-table scanner is reproducible
 from the v0.8.3 tag in a separate environment.

@@ -4,8 +4,8 @@ This optional downstream helper reads a completed covariation map. It does not
 change the main KOVAR runner, network selection or effect-estimation workflow.
 
 ```bash
-python -m pip install -e '.[phenotype]'
-python -m ko_variation.phenotype \
+python -m pip install -e '.' './kovar_research[phenotype]'
+python -m kovar_research.phenotype \
   --fasta sample_ids.fasta --fasta-columns-are-locus-ids \
   --tree core.treefile --metadata collection.tsv \
   --species 'Staphylococcus aureus' \

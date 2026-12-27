@@ -1,17 +1,15 @@
 # Interpreting KOVAR results
 
-A low `p_primary` means that the two binary loci show stronger association than
-expected under the fitted phylogenetic null model. It is evidence against
-`H0: beta=0`, not the magnitude of covariation and not proof of epistasis.
+Tool 2 reports one row per significant locus pair. A small score-test
+P-value indicates evidence against zero association under the fitted null.
+The fitted beta describes effect size. Its sign and magnitude do not
+establish causality or epistasis. The deterministic predictor and response
+order has no biological direction.
 
-KOVAR reports one row per unordered pair. `u` and `v` are sorted locus IDs. The
-internal logistic response orientation is deterministic and should not be
-reported as causal, temporal, or evolutionary direction.
-
-`primary_method=score_normal` uses the normal score approximation.
-`primary_method=score_spa` means the automatic SPA calculation succeeded and
-replaced the normal-tail p-value. Inspect `p_score`, `p_spa`, `spa_status`, the
-four joint cells, and response-model convergence when reviewing a hit.
+Read `p_exact` when present. Otherwise report the interval from `p_lower`
+and `p_upper`. Check `distance_status`, coverage, `beta_status` and
+`beta_method` before interpreting an estimate. SPA fields belong to historical
+candidate-table output.
 
 Population correction can weaken a true signal confined to one lineage because
 that signal is statistically aligned with ancestry. Conversely, residual

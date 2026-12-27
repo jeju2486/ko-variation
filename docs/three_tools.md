@@ -7,7 +7,12 @@ assignment diagnostics before starting a large search. The graph-based
 
 See [bounded search, neighbour estimates and indexed views](accelerated_loci.md)
 for the accelerated workflow, new output fields and validation limits. Existing
-completed datasets remain readable. Use fresh outputs after changing code.
+completed datasets remain readable. Unmodified v0.9.7 checkpoints from
+eafaec0 can resume in the same environment. New runs record a compatibility
+revision per stage. Input or statistical setting changes still invalidate a
+resume. Source hashes remain in the identity for provenance. Tools 1 and 2
+accept patch releases within a dependency's major and minor version for new
+identities. Direct discovery retains its own stricter checks.
 The placement-only recovery below supports one specific earlier reconstruction version.
 
 ## Install
@@ -41,7 +46,12 @@ python -m json.tool reconstructed/reconstruction_summary.json
 
 Start in a fresh directory. Redirected `.log` files and desktop metadata are ignored. To continue an interrupted run, repeat the command
 with `--resume`. Matching completed samples are reused and cohort-wide assignment
-is rebuilt. A completed dataset is verified on resume. Keep all files together.
+is rebuilt. Keep all files together. To verify the products of a completed
+reconstruction without the original files, use
+`kovar-reconstruct --out DATASET --resume`. Including the original inputs
+also verifies them. An unfinished run always needs the original inputs.
+A new calculation binds to the dataset manifest excluding the reconstruction
+summary checksum. Changes to the locus map or sample order still fail.
 
 ### Resume after reviewing conflicting placements
 

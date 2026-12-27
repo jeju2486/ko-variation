@@ -10,17 +10,17 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from ko_variation.functional_map import main as map_main,function_inputs,recover_inputs,recover_sample
-from ko_variation.paper_plots import main as paper_main
-from ko_variation.network import discovery_network_input,build_gene_network
+from kovar_research.functional_map import main as map_main,function_inputs,recover_inputs,recover_sample
+from kovar_research.paper_plots import main as paper_main
+from kovar_research.network import discovery_network_input,build_gene_network
 
 
 class MapPaperTests(unittest.TestCase):
     def test_embedded_gff_recovery_keeps_ids_coordinates_and_audits_translation(self):
         from Bio import SeqIO
         from Bio.Seq import Seq
-        from ko_variation.annotation_inputs import prepare_inputs
-        from ko_variation.functional_annotation import prepare_proteins
+        from kovar_research.annotation_inputs import prepare_inputs
+        from kovar_research.functional_annotation import prepare_proteins
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root/'gff'
@@ -110,8 +110,8 @@ class MapPaperTests(unittest.TestCase):
 
             nodes = pd.DataFrame({'gene':['A','B']})
             edges = pd.DataFrame({'gene_a':['A'],'gene_b':['B']})
-            with patch('ko_variation.functional_map.shutil.which',return_value=str(executable)), \
-                 patch('ko_variation.functional_map.subprocess.run',side_effect=fake):
+            with patch('kovar_research.functional_map.shutil.which',return_value=str(executable)), \
+                 patch('kovar_research.functional_map.subprocess.run',side_effect=fake):
                 with self.assertRaises(subprocess.CalledProcessError):
                     function_inputs(args,nodes,edges)
                 saved = function_inputs(args,nodes,edges)

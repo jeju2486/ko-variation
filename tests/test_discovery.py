@@ -198,7 +198,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertTrue(all(r["beta"]!="" for r in distal))
             self.assertEqual(set(beta_jobs),set((int(r["predictor_pattern"]),int(r["response_pattern"])) for r in distal))
             import pandas as pd
-            from ko_variation.network import discovery_network_input,build_gene_network
+            from kovar_research.network import discovery_network_input,build_gene_network
             adapted=discovery_network_input(pd.read_csv(out/"associations.tsv.gz",sep="\t"),
                                              json.loads((out/"run_summary.json").read_text()))
             annotation=pd.DataFrame(dict(locus=range(9),gene=[f"gene{i}" for i in range(9)]))

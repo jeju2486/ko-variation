@@ -27,7 +27,7 @@ catalogue is important: network nodes alone cannot establish annotation absence.
 Omit unavailable optional inputs to get phenotype availability with explicit
 `not_checked` statuses. Inputs must describe the same species and analysis.
 
-The same command is available as `python -m ko_variation.amr_report`.
+The same command is available as `python -m kovar_research.amr_report`.
 An old installed `ko-variation-trace-tet` launcher may need reinstalling to remove
 it; the tet-specific module and its documentation were removed.
 
@@ -110,7 +110,7 @@ establish determinant-state variation in those isolates.
 
 ## Curated starter catalogue and extension
 
-[Bundled TSV](../ko_variation/data/amr_determinants.tsv), catalogue revision
+[Bundled TSV](../kovar_research/data/amr_determinants.tsv), catalogue revision
 2026-10-09, is a manually curated **starter**, not a complete CARD export or a
 complete resistance baseline. Each mapping contains a primary publication or
 official CARD evidence URL. The exact shipped catalogue hash is recorded in every

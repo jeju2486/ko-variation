@@ -1,13 +1,43 @@
 from __future__ import annotations
 
+from pathlib import Path
+import re
 import unittest
 
 from ko_variation import __version__
+from ko_variation.dataset import compatible, dataset_key, LEGACY
 
 
 class PackageMetadataTests(unittest.TestCase):
     def test_version(self) -> None:
-        self.assertEqual(__version__, "0.9.2")
+        root = Path(__file__).resolve().parents[1]
+        for package in (root, root / "kovar_research"):
+            metadata = (package / "pyproject.toml").read_text(encoding="utf8")
+            self.assertEqual(re.search(r'^version = "([^"]+)"', metadata, re.M)[1], __version__)
+
+    def test_resume_contract(self):
+        current = dict(revision=1, dataset="calls", manifest="raw", tree="tree", settings={"alpha": .05},
+                       numpy="2.3.4", code={"calculate": "new", "dataset": "new", "glmm": "same"})
+        self.assertTrue(compatible(dict(current, code={"old": "hash"}, numpy="2.3.3"), current))
+        for change in (dict(revision=2), dict(tree="other"), dict(settings={"alpha": .1}),
+                       dict(dataset="other"), dict(numpy="2.4.0")):
+            self.assertFalse(compatible(dict(current, **change), current))
+        for ending in (0, 1):
+            old = dict(current, dataset="raw", code={"glmm": "same", "calculate": LEGACY["calculate"][ending],
+                                                    "dataset": LEGACY["dataset"][ending]})
+            del old["revision"], old["manifest"]
+            self.assertTrue(compatible(old, current))
+            old["code"]["glmm"] = "unknown"
+            self.assertFalse(compatible(old, current))
+
+    def test_dataset_key_ignores_only_summary(self):
+        manifest = dict(samples=["a", "b"], products={"presence.bin": "calls", "loci.tsv.gz": "map"})
+        key = dataset_key(manifest)
+        manifest["products"]["reconstruction_summary.json"] = "timing"
+        self.assertEqual(key, dataset_key(manifest))
+        self.assertNotEqual(key, dataset_key(dict(manifest, samples=["b", "a"])))
+        manifest["products"]["loci.tsv.gz"] = "changed"
+        self.assertNotEqual(key, dataset_key(manifest))
 
 
 if __name__ == "__main__":

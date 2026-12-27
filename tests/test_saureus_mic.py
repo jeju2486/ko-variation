@@ -131,7 +131,7 @@ class FocalMicTests(unittest.TestCase):
 
     def test_prediction_processes_share_cohort_and_resume_completed_partitions(self):
         # Simulated arrays exercise process workers and checkpoints, not AMRFinder.
-        from ko_variation.phenotype import json_write, npz_write
+        from kovar_research.phenotype import json_write, npz_write
         rng=np.random.default_rng(12)
         n=120
         X=rng.integers(0,2,(n,16)).astype(np.uint8)

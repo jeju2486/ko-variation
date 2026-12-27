@@ -1,7 +1,9 @@
 # Package architecture
 
 KOVAR 0.9.7 includes the three-tool assembly workflow, direct graph discovery
-and optional downstream tools. Benchmarks run separately.
+and a separate optional distribution for downstream tools. Install
+`./kovar_research` alongside the core for the last two rows of this table.
+Benchmarks run separately.
 
 | Stage | Modules |
 |---|---|

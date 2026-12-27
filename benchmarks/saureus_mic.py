@@ -29,8 +29,8 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.special import log_ndtr
 
-from ko_variation.amr_report import gene_key, label_tokens, mic_record, read_tsv, write_tsv
-from ko_variation.phenotype import json_write, npz_write, sha256
+from kovar_research.amr_report import gene_key, label_tokens, mic_record, read_tsv, write_tsv
+from kovar_research.phenotype import json_write, npz_write, sha256
 
 REVISION = "saureus-mic-1"
 # The initial 2eb840d helper hashed the entire script for matrix preparation.

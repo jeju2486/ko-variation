@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 import pandas as pd
-from ko_variation.network import build_gene_network, export_gene_network
-from ko_variation.network_cli import main as redraw_main
-from ko_variation.network_views import add_views, read_layout
+from kovar_research.network import build_gene_network, export_gene_network
+from kovar_research.network_cli import main as redraw_main
+from kovar_research.network_views import add_views, read_layout
 
 
 def example_signals():
@@ -48,8 +48,8 @@ class NetworkDisplayTests(unittest.TestCase):
             folder=Path(temporary)
             paths=export_gene_network(nodes,edges,folder/'original',dpi=72)
             source=paths['html'].read_bytes(); original=read_layout(paths['html'])
-            with patch('ko_variation.network_cli.build_gene_network',side_effect=AssertionError('Unexpected biological aggregation')):
-                with patch('ko_variation.network_cli.pd.read_csv',side_effect=AssertionError('Unexpected annotation/effect read')):
+            with patch('kovar_research.network_cli.build_gene_network',side_effect=AssertionError('Unexpected biological aggregation')):
+                with patch('kovar_research.network_cli.pd.read_csv',side_effect=AssertionError('Unexpected annotation/effect read')):
                     self.assertEqual(redraw_main(['--layout',str(paths['html']),'--out',str(folder/'explorer'),'--dpi','72']),0)
             saved=read_layout(folder/'explorer.layout.json')
             self.assertEqual(saved['edges'],original['edges'])

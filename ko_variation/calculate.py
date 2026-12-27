@@ -19,7 +19,7 @@ from threadpoolctl import threadpool_limits
 
 from . import locus_models as models
 from . import locus_index, bounded_loci
-from .dataset import version_option, calculation_dataset, file_rows, fingerprints, output_dir, read_json
+from .dataset import REVISIONS, version_option, calculation_dataset, dataset_key, file_rows, fingerprints, output_dir, read_json
 from .discovery_execution import batches, bounded_map, process_pool
 from .discovery_store import atomic_json, connect, digest, write_gzip
 from .distance_checkpoint import write_distances
@@ -377,7 +377,8 @@ def main(argv=None):
         p.error("At least four samples required")
     settings = {k: v for k, v in vars(args).items() if k not in
                 ("input", "tree", "out", "threads", "memory_gb", "resume", "distal_bp")}
-    identity = dict(dataset=digest(args.input/"manifest.json"), tree=digest(args.tree),
+    identity = dict(revision=REVISIONS["calculation"], dataset=dataset_key(manifest),
+                    manifest=digest(args.input/"manifest.json"), tree=digest(args.tree),
                     settings=settings, numpy=np.__version__, scipy=scipy.__version__,
                     numba=version("numba") if tree else None,
                     code=fingerprints("dataset", "calculate", "distance_checkpoint", "locus_index", "bounded_loci", "local_fit",

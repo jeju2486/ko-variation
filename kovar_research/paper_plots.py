@@ -9,9 +9,9 @@ import re
 
 import numpy as np
 
-from ko_variation.checkpoint import fingerprint_file
+from kovar_research.checkpoint import fingerprint_file
 from ko_variation.discovery_store import atomic_json
-from ko_variation.functional_annotation import FUNCTION_COLORS
+from kovar_research.functional_annotation import FUNCTION_COLORS
 
 
 def normalise(value):

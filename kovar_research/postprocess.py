@@ -11,7 +11,8 @@ import pandas as pd
 import scipy
 from scipy.stats import norm
 from threadpoolctl import threadpool_info
-from .glmm import fit_logistic_mixed, prepare_kinship_eigensystem
+from ko_variation import glmm
+from ko_variation.glmm import fit_logistic_mixed, prepare_kinship_eigensystem
 from .effect_checkpoint import EFFECT_COLUMNS, EffectCheckpoint, RefitProgress, array_fingerprint
 
 
@@ -181,8 +182,8 @@ def fit_selected_effects(signals: pd.DataFrame, X: np.ndarray, K: np.ndarray,
                         numpy=np.__version__, scipy=scipy.__version__, machine=platform.machine(),
                         blas=[{key: item.get(key) for key in ("internal_api", "version", "architecture")}
                               for item in threadpool_info() if item.get("user_api") == "blas"],
-                        fitting_code={name: hashlib.sha256(Path(__file__).with_name(name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
-                                      for name in ("postprocess.py", "glmm.py")},
+                        fitting_code={p.name: hashlib.sha256(p.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+                                      for p in (Path(__file__), Path(glmm.__file__))},
                         settings=checkpoint_identity or {})
         context = EffectCheckpoint(checkpoint_file, identity, resume=resume)
     with context as checkpoint:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-import pandas as pd
+
 
 
 @dataclass
@@ -71,65 +71,3 @@ def read_fake_fasta(path: str | Path, presence_char: str = "C", absence_char: st
         arr = np.frombuffer(seq.encode("ascii"), dtype="S1")
         X[i, :] = (arr == pbyte).astype(np.uint8)
     return FastaMatrix(names, X)
-
-
-def read_pairs(path: str | Path) -> pd.DataFrame:
-    """Read candidate pair file.
-
-    If no header is detected, columns are interpreted as:
-    u, v, distance, ARACNE, MI, count, M2, min_distance, max_distance, ...
-
-    If a header is detected, u/v columns are inferred from common names or from the
-    first two columns.
-    """
-    path = Path(path)
-    first = None
-    with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if line and not line.startswith("#"):
-                first = line
-                break
-    if first is None:
-        raise ValueError(f"No pair rows found in {path}")
-
-    toks = first.replace(",", "\t").split()
-    try:
-        int(toks[0]); int(toks[1])
-        no_header = True
-    except Exception:
-        no_header = False
-
-    if no_header:
-        default_cols = ["u", "v", "distance", "ARACNE", "MI", "count", "M2", "min_distance", "max_distance"]
-        df = pd.read_csv(path, sep=r"\s+|,", engine="python", header=None, comment="#")
-        if df.shape[1] <= len(default_cols):
-            df.columns = default_cols[:df.shape[1]]
-        else:
-            df.columns = default_cols + [f"extra_{i+1}" for i in range(df.shape[1] - len(default_cols))]
-    else:
-        df = pd.read_csv(path, sep=r"\s+|,", engine="python", comment="#")
-        lower = {str(c).lower(): c for c in df.columns}
-        u_names = ["u", "unitig_i", "i", "locus_i", "marker_i", "variant_i"]
-        v_names = ["v", "unitig_j", "j", "locus_j", "marker_j", "variant_j"]
-        u_col = next((lower[x] for x in u_names if x in lower), df.columns[0])
-        v_col = next((lower[x] for x in v_names if x in lower), df.columns[1])
-        df = df.rename(columns={u_col: "u", v_col: "v"})
-
-    df["u"] = df["u"].astype(int)
-    df["v"] = df["v"].astype(int)
-    return df
-
-
-def validate_pairs(pairs: pd.DataFrame, n_loci: int, drop_invalid: bool = False) -> pd.DataFrame:
-    valid = (
-        (pairs["u"] >= 0) & (pairs["v"] >= 0) &
-        (pairs["u"] < n_loci) & (pairs["v"] < n_loci) &
-        (pairs["u"] != pairs["v"])
-    )
-    if not bool(valid.all()):
-        n_bad = int((~valid).sum())
-        if not drop_invalid:
-            raise ValueError(f"Pair file contains {n_bad} invalid/self/out-of-range pairs")
-        pairs = pairs.loc[valid].copy()
-    return pairs.reset_index(drop=True)

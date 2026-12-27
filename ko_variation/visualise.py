@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import label, find_objects
 
-from .dataset import dataset, read_json, version_option
+from .dataset import dataset, dataset_key, read_json, version_option
 from .matrix_index import select
 from .discovery_store import digest, write_gzip, atomic_json
 
@@ -211,7 +211,7 @@ def main(argv=None):
             p.error("Choose an index filename separate from the view products")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
-    if summary["dataset"] != digest(args.input/"manifest.json"):
+    if summary["dataset"] not in (dataset_key(info), digest(args.input/"manifest.json")):
         raise ValueError("Results do not match the reconstructed dataset")
     annotations = "loci.tsv.gz" in info["products"] and (args.input/"loci.tsv.gz").is_file()
     if annotations:

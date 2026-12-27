@@ -12,8 +12,8 @@ from .network import build_gene_network, export_gene_network
 from .network_display import add_network_arguments, network_options
 from . import __version__
 from .io_utils import read_fake_fasta
-from .kinship import build_tree_covariance
-from .glmm import prepare_kinship
+from ko_variation.kinship import build_tree_covariance
+from ko_variation.glmm import prepare_kinship
 from .checkpoint import cache_matches
 
 

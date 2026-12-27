@@ -734,7 +734,7 @@ def test_case_annotation_reuses_cache_covering_old_panel(tmp_path, monkeypatch):
     root = tmp_path
     stage = root / "prepare"
     folder = stage / "annotation"
-    from ko_variation.checkpoint import save_cache, stage_identity
+    from kovar_research.checkpoint import save_cache, stage_identity
     source = text(stage / "pairs_to_map.tsv", "u\tv\n0\t1\n2\t3\n")
     fasta, unitigs, panaroo = [text(root / name, "input") for name in ("samples.fa", "unitigs", "panaroo.csv")]
     bakta = root / "bakta"

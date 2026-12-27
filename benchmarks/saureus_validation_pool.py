@@ -18,8 +18,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ko_variation import annotation_inputs, discovery_nulls
-from ko_variation.checkpoint import cache_matches, stage_identity
+from kovar_research import annotation_inputs
+from ko_variation import discovery_nulls
+from kovar_research.checkpoint import cache_matches, stage_identity
 from ko_variation.discovery_store import digest, get_meta, localize_graph_paths, open_patterns
 from ko_variation.glmm import KinshipEigensystem, fit_null_glmm, score_predictor
 from threadpoolctl import threadpool_limits
@@ -370,7 +371,7 @@ def proposals(case_keys, patterns, discovered, minimum, rng, draws, frequency):
 
 
 def annotation_reference(args, stage, panaroo):
-    from ko_variation.functional_map import recover_inputs
+    from kovar_research.functional_map import recover_inputs
     bakta = args.bakta
     if args.gff_dir is None and bakta is None:
         bakta = next((path for path in (

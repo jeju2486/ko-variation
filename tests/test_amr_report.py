@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ko_variation.amr_report import build_report, phenotype_inventory, read_tsv
+from kovar_research.amr_report import build_report, phenotype_inventory, read_tsv
 
 
 SPECIES = "Staphylococcus aureus"

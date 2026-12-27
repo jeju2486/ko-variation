@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import pandas as pd
-from ko_variation.functional_annotation import annotate_nodes, prepare_proteins, read_eggnog
+from kovar_research.functional_annotation import annotate_nodes, prepare_proteins, read_eggnog
 
 
 class FunctionalAnnotationTests(unittest.TestCase):

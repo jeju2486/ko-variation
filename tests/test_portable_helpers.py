@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from ko_variation.annotation_inputs import main as map_main
-from ko_variation.postprocess import SelectionConfig
-from ko_variation.selection_cli import select_file
+from kovar_research.annotation_inputs import main as map_main
+from kovar_research.postprocess import SelectionConfig
+from kovar_research.selection_cli import select_file
 
 
 class PortableHelperTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class PortableHelperTests(unittest.TestCase):
             self.assertEqual(selected.n_tests.tolist(), [4])
             self.assertEqual(details["undefined_distance_rows"], 1)
             self.assertEqual(details["input_rows"], 4)
-            with patch("ko_variation.selection_cli.select_distal_signals", side_effect=AssertionError("must reuse cache")):
+            with patch("kovar_research.selection_cli.select_distal_signals", side_effect=AssertionError("must reuse cache")):
                 self.assertEqual(select_file(source, output, config, resume=True,
                     pangwes_distances=True)["selected_rows"], 1)
             # Negative distances cannot be silently normalized in non-PAN-GWES data.
@@ -68,8 +68,8 @@ class PortableHelperTests(unittest.TestCase):
                     "locus\treference\tcontig\tqualified_contig\thit_start\thit_end\tcontig_length\n"
                     "0\tS1\tcontig_1\tkvref0_ctg0\t18\t22\t20\n")
 
-            with patch("ko_variation.annotation_inputs.shutil.which", return_value="tool"), \
-                    patch("ko_variation.annotation_inputs.subprocess.run", side_effect=fake_pyseer):
+            with patch("kovar_research.annotation_inputs.shutil.which", return_value="tool"), \
+                    patch("kovar_research.annotation_inputs.subprocess.run", side_effect=fake_pyseer):
                 self.assertEqual(map_main(args), 0)
             resolved = pd.read_csv(root / "annotation" / "locus_to_gene.tsv", sep="\t")
             self.assertEqual(resolved.gene.tolist(), ["group_1"])
@@ -82,7 +82,7 @@ class PortableHelperTests(unittest.TestCase):
             self.assertEqual(boundary_hits.locus.tolist(), [0])
             self.assertEqual({row["gene"] for row in json.loads(audit.candidate_evidence.iloc[1])},
                              {"group_1", "other"})
-            with patch("ko_variation.annotation_inputs.subprocess.run", side_effect=AssertionError("must reuse annotation")):
+            with patch("kovar_research.annotation_inputs.subprocess.run", side_effect=AssertionError("must reuse annotation")):
                 self.assertEqual(map_main(args + ["--resume"]), 0)
 
 

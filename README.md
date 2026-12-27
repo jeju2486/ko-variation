@@ -31,11 +31,20 @@ directories separate from this workflow.
 From this release checkout, using Python 3.10 or newer:
 
 ```bash
-python -m pip install -e .
-# Optional network/figure and quantitative-phenotype dependencies:
-python -m pip install -e '.[network,phenotype]'
-ko-variation --version
+python -m pip install -e '.[loci,tree]'
+kovar-calculate --version
 ```
+
+The base distribution installs the three commands above. To keep the older
+command aliases and downstream reports, install the optional package from
+the same checkout. Omit the extras for the basic research commands.
+
+```bash
+python -m pip install -e './kovar_research[network,phenotype]'
+```
+
+Downstream Python imports now use `kovar_research`. The core package still
+includes direct discovery via `python -m ko_variation.discovery`.
 
 The separate graph discovery command supports tiled pair search for the tree-null
 backend. Install `.[tree]` and use `--null-backend tree` with the default
@@ -44,15 +53,14 @@ PC-screened hierarchy to enable it. Dense fitting remains the default.
 ## Direct graph discovery
 
 ```bash
-ko-variation discover \
+python -m ko_variation.discovery \
   --fasta graph.sample_ids.fasta --tree rooted_tree.nwk \
   --unitigs graph.unitigs --paths graph.paths \
   --unitig-distance /path/to/unitig_distance --kmer-length 61 \
   --out results --threads 4
 ```
 
-`ko-variation-discover` and `python -m ko_variation.discovery` run the same
-pipeline. The sample-labelled A/C FASTA must preserve original graph columns:
+The optional package also provides `ko-variation-discover` and `ko-variation discover`. The sample-labelled A/C FASTA must preserve original graph columns:
 A=absence, C=presence. The tree needs branch lengths and matching sample IDs.
 The external PAN-GWES graph-distance executable is supplied separately.
 
@@ -120,7 +128,7 @@ retained graph. [Redraw a saved HTML/layout without refitting](docs/network_view
 | Functional annotation | `ko-variation-prepare-proteins` | [functional map](docs/functional_map.md) |
 | Match AMR phenotypes/determinants | `ko-variation-amr-report` | [AMR report](docs/amr_report.md) |
 | Quantitative MIC comparison | `ko-variation-phenotype` | [phenotype](docs/phenotype.md) |
-| Optional distance/significance plot | `ko-variation-plot` | [downstream](docs/downstream.md) |
+| Optional distance/significance plot | [R script](examples/downstream/plot_ko_variation.R) | [downstream](docs/downstream.md) |
 
 Historical result tables remain readable by the downstream helpers. The old
 `--pairs` scanner, standalone D audit and fastBAPS wrapper were retired from
@@ -132,7 +140,7 @@ analysis. [Package structure](docs/architecture.md).
 
 Benchmarks are optional source-checkout programs outside the installed package.
 They do not run during discovery. [Benchmark index](benchmarks/README.md) covers
-PC-count/retention recovery, exact-versus-bounded significance, beta refits and
+synthetic recovery, exact-versus-bounded significance, beta refits and
 tree-null numerical validation. Existing raw benchmark tables/figures are retained separately from
 software source. [Validation scope](docs/validation.md).
 
