@@ -155,6 +155,27 @@ class Neighbours(unittest.TestCase):
             hits = list(bounds.classify(X, np.arange(len(X)), cache, (p, chdtri(1,p)), stats))
             self.assertEqual({h[0] for h in hits}, {i for i, s in enumerate(expected) if s.p_score <= p})
         self.assertGreater(stats["incremental"], 0)
+        self.assertGreater(stats["sparse_ns"], 0)
+
+    def test_small_individual_distances_with_wide_union(self):
+        rng = np.random.default_rng(12)
+        n = 160
+        y = rng.integers(2, size=n)
+        _, cache = glmm.fit_null_glmm(0, y, np.eye(n))
+        for width in (32, 33):
+            x = np.tile(rng.integers(2, size=n), (width+1,1))
+            x[1:, :width] ^= np.eye(width, dtype=int)
+            stats = Counter()
+            with patch.object(bounds, "interval", return_value=(0.,np.inf)):
+                hits = list(bounds.classify(x, np.arange(len(x)), cache, (.05,chdtri(1,.05)), stats))
+            ref = glmm.score_predictor_block(x.T, cache, compute_spa_adjustment=False)
+            self.assertEqual(sorted(h[0] for h in hits), [i for i,s in enumerate(ref) if s.p_score <= .05])
+            h = bounds.profile(stats)["hamming"]
+            self.assertEqual(h["mean_union"], width)
+            self.assertAlmostEqual(h["mean_individual"], width/(width+1))
+            self.assertEqual(h["wide_rows_le_8"], 34 if width==33 else 0)
+            self.assertEqual(stats["direct_wide"], stats["direct"])
+            self.assertEqual(stats["direct"]+stats["incremental"], len(x))
 
     def test_tree_projection(self):
         from ko_variation.tree_null import TreeAlgebra, TreeWeights
@@ -359,6 +380,8 @@ class Neighbours(unittest.TestCase):
             self.assertEqual(stats["search_counts"]["globally_ineligible"], 105)
             self.assertEqual(stats["search_counts"]["visited"], 105)
             self.assertEqual(stats["active_mask_summary"]["distinct_masks"], 0)
+            self.assertIsNone(stats["hamming"]["mean_union"])
+            self.assertIsNone(stats["effect_reuse"]["approximation_fraction"])
             self.assertEqual(stats["search_counts"]["eligible"], 0)
             self.assertEqual(read(out/"associations.tsv.gz"), [])
             self.assertFalse((out/"checkpoints/complete.fa").exists())
@@ -397,6 +420,13 @@ class Neighbours(unittest.TestCase):
             self.assertGreater(stats["incomplete_eligible"], 0)
             self.assertEqual(stats["search_counts"]["visited"], 105)
             self.assertEqual(stats["active_mask_summary"]["distinct_masks"], 2)
+            for target in (stats, json.loads((ref/"calculation_summary.json").read_text())):
+                self.assertAlmostEqual(sum(target["wall_seconds"].values()), target["elapsed_seconds"])
+                self.assertGreater(target["wall_seconds"]["gap_queries"], 0)
+                self.assertTrue(all(t >= 0 for t in target["search_worker_seconds"].values()))
+                self.assertGreater(target["search_worker_seconds"]["null"], 0)
+            self.assertEqual(stats["effect_reuse"]["distinct_pairs"], len(b))
+            self.assertEqual(stats["effect_reuse"]["approximated"], stats["cached_effect_methods"]["NEIGHBOUR"])
             c = stats["search_counts"]
             self.assertEqual(sum(c[k] for k in ("individual_pairs", "score_bound_pairs",
                                                 "ineligible_pairs", "unscored_failures")), 105)
@@ -406,7 +436,12 @@ class Neighbours(unittest.TestCase):
                 self.assertEqual(pairs(other), b)
             calculate.main(cmd+["--resume"])
             self.assertEqual(pairs(fast), b)
-            self.assertEqual(json.loads((fast/"calculation_summary.json").read_text())["new_fits"],0)
+            resumed = json.loads((fast/"calculation_summary.json").read_text())
+            self.assertEqual(resumed["new_fits"], 0)
+            for key in ("search_worker_seconds", "hamming", "effect_reuse"):
+                self.assertEqual(resumed[key], stats[key])
+            for key in ("gap_queries", "index_build", "search", "effect_index", "effect_jobs"):
+                self.assertEqual(resumed["wall_seconds"][key], 0)
             view = ["--input", str(folder), "--results", str(fast), "--bins", "5"]
             index = ["--index", str(root/"overview"/"tiles.sqlite")]
             visualise.main(view+index+["--out", str(root/"overview")])

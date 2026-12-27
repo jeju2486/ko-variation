@@ -1,4 +1,4 @@
-# KOVAR 0.9.6
+# KOVAR 0.9.7
 
 KOVAR identifies associations between binary pangenome features after adjustment
 for a phylogeny-derived sample covariance. Direct unitig discovery combines
@@ -15,6 +15,10 @@ Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
 | `kovar-reconstruct` | Unitigs, A/C FASTA, Panaroo directory, assemblies | Reusable locus calls and observed placements |
 | `kovar-calculate` | Reconstructed dataset and tree | Distal associations, physical evidence and signed effects |
 | `kovar-visualise` | Reconstructed dataset and calculation results | Interactive matrix and regional views |
+
+Tool 2 records [timing, Hamming distances and effect reuse](docs/accelerated_loci.md#reading-the-profile)
+in `calculation_summary.json`. Keep the Tool 1 dataset and use a new Tool 2
+output directory when upgrading from 0.9.6.
 
 For [bounded scoring, neighbour estimates and indexed views](docs/accelerated_loci.md),
 use the three commands above. Each accepts `--version`. The former

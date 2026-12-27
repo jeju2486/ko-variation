@@ -26,13 +26,17 @@ pairs includes losses to eligibility and fit failure. Small samples cannot
 validate rare tail probabilities. Separately, three nested panels compare
 reference and production exports, distance classifications, fitted statuses,
 signed peak IDs in a four-bin-per-axis view, and all exported approximations.
-Timings include startup and file I/O. The slopes are descriptive for those
+The comparison includes per-stage wall time, worker time, the ratio of
+reference to production elapsed time, and the frequency of wide batches
+containing individually similar patterns. Timings include worker startup and
+file I/O. The slopes are descriptive for those
 panel sizes and do not establish asymptotic complexity.
 
 The second command reads a completed neighbour result and its checkpoints.
 It uniformly samples distinct exported NEIGHBOUR pattern pairs without
 replacement and refits them with dense PQL. It reports failures, signs,
 absolute-error quantiles and counts above the internal tolerance separately.
+It also groups successful comparisons by the number of changed sample calls.
 No fitted output is changed. A full PQL fit is a computational reference,
 not a known true effect.
 

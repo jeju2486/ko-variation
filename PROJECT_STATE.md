@@ -1,12 +1,17 @@
 # KOVAR: ranked summary of the whole chat
 
-Updated 2026-12-24. Read this instead of replaying the conversation. This covers
+Updated for 0.9.7. Read this instead of replaying the conversation. This covers
 the scientific, computational and operational discussions, not only the solver.
 Historical results apply to their tested cohorts. Verify the current run identity
 before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Development 0.9.7 separates [per-run timing from saved search worker time](docs/accelerated_loci.md#reading-the-profile).
+  Wide-batch fallbacks, individual Hamming distances and effect reuse are
+  measured separately. A complete neighbour cutoff skips regrouping on resume.
+  Preserve the Tool 1 dataset and start a separate 0.9.7 Tool 2 directory.
+  Statistical settings and the direct-discovery execution revision are unchanged.
 - Tool 2 now supports `--mode reference` and `--mode production`. Reuse Tool 1,
   start a new Tool 2 directory and leave earlier runs on their matching code.
   Verified distance prefixes resume between gzip members. Neighbour groups

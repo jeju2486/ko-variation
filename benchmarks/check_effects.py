@@ -1,6 +1,6 @@
 """Read-only, uniform sample of published NEIGHBOUR pattern pairs for dense refits."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 import gzip
 import json
@@ -52,18 +52,22 @@ def check(folder, size, seed):
             total += 1
             j = total-1 if total <= size else rng.randrange(total)
             if j < size:
-                pair = (int(r["predictor_pattern"]), int(r["response_pattern"]), float(r["beta"]))
+                pair = (int(r["predictor_pattern"]), int(r["response_pattern"]),
+                        float(r["beta"]), int(r["changed_samples"]))
                 sample[j:j+1] = [pair]
     models = Models(work)
     compared, failures = [], Counter()
+    by_distance = defaultdict(list)
     with threadpool_limits(limits=1):
-        for u, v, estimate in sample:
+        for u, v, estimate, distance in sample:
             _, _, full, status, _ = models.effect((u,v))
             if status == "OK":
                 compared.append((estimate, full))
+                by_distance[distance].append((estimate, full))
             else:
                 failures[status] += 1
     return dict(seed=seed, tolerance=MAX_AUDIT_ERROR, effects_digest=summary["effects_digest"],
+                by_hamming_distance={d:errors(rows) for d, rows in sorted(by_distance.items())},
                 population=total, sampled=len(sample), failed=dict(failures), **errors(compared))
 
 

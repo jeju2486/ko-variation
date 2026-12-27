@@ -115,6 +115,49 @@ cache hit rate counts repeated worker requests. Many predictors may share
 one request. `response_mask_groups` counts candidate joint masks per response
 before all eligibility checks, while `null_fits` counts actual cache misses.
 
+## Reading the profile
+
+Read `calculation_summary.json` after Tool 2 finishes. Run 0.9.7 in a new
+calculation directory because the checkpoint schema now records timings.
+Tool 1 data are reusable. The two presets still resolve to the same statistical
+settings as in the previous revision.
+
+* `elapsed_seconds` covers input checks through hashing the exports.
+  `wall_seconds` partitions this invocation. The original four `seconds`
+  fields remain for compatibility. On a completed resume, search time is zero.
+  Rechecking the distance file still takes time.
+* `index_build` covers ordering and, in bounded mode, the hierarchy.
+  `gap_queries` covers the batched coordinate queries. The remainder of the
+  distance stage includes expansion, file access, compression and checkpoints.
+  `effect_index` covers preparing distinct neighbour jobs. `effect_jobs`
+  includes scheduling, fitting and commits. `export_io` includes table
+  lookups, classification, formatting, compression and writing. These are
+  elapsed phases, not pure disk service times.
+* `search_worker_seconds` sums time inside completed worker tasks, including
+  restored tasks. Parallel workers overlap, so never add this to wall time.
+  In production, `eligibility` times the packed cell pass. `hierarchy`
+  includes node cell checks and anchor scoring. `null` includes cached
+  lookups and fitting. `direct` and `sparse` time individual score kernels.
+  `leaves` covers leaf ordering, bounds and processing outside those kernels.
+  `grouping` covers remaining work such as joint-mask setup. Reference mode
+  exposes the complete engine's native timers plus incomplete comparisons.
+  Compare wall time across engines because their internal phases differ.
+* In bounded mode, `hamming` covers unresolved batches reaching the sparse
+  decision. `mean_individual` averages changes from an anchor per row.
+  `mean_union` averages distinct changed positions per batch. `wide_rows_le_8`
+  counts individually close rows sent to direct scoring because the batch
+  union exceeded 32 positions. Eight is a diagnostic label only. Empty means
+  are null. The direct reasons in `search_counts` are `direct_small`,
+  `direct_projection_failure`, `direct_wide` and `direct_recheck`.
+  Absent counters are zero. Bounds and sparse updates preserve the score rule.
+* In production, `effect_reuse` reports approximations per distinct qualifying
+  pattern pair and extra locus rows sharing a fit. Internal audit refits
+  count as full fits. Dense and tree caches can span multiple cutoffs, so
+  their method counts describe the cache and repeated rows are unspecified.
+  Use [independent refits](../benchmarks/README.md#tool-2-decision-and-effect-checks)
+  to assess errors by Hamming distance. A completed neighbour cutoff skips
+  regrouping on resume. Export still checks that every required record exists.
+
 ## Distance restart
 
 Distance output is a single gzip TSV with one header. Each compressed member

@@ -1,4 +1,4 @@
-# KOVAR 0.9.6 workflow
+# KOVAR 0.9.7 workflow
 
 The three commands exchange files through a versioned dataset (`kovar-loci-1`).
 They can run on separate machines. Reconstruction is experimental. Check the
@@ -225,7 +225,8 @@ existing accelerated alternatives. Failed tree effect fits retry dense fitting.
   current cutoff use the association table. Bounded search reports all failed
   scores in `score_failures.tsv.gz`. Other modes report failed incomplete
   comparisons in `incomplete_failures.tsv.gz`.
-- `calculation_summary.json` records timings, counts and provenance.
+- `calculation_summary.json` records [timing and reuse diagnostics](accelerated_loci.md#reading-the-profile),
+  counts and provenance.
 
 A gap counts uncovered bases between intervals on the same contig. Touching and
 overlapping intervals have zero gap. Circles use the shorter gap. One measured

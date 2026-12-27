@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import json
 from math import comb
+from time import perf_counter_ns as clock
 
 import numpy as np
 from scipy.special import chdtrc, chdtri
@@ -13,6 +14,7 @@ from .local_fit import Projection, centre, sparse_updates
 from .locus_index import POPCOUNT, pattern_order
 
 LEAF = 32
+MAX_UNION = 32
 
 
 def prepare(folder, work, indexed=True, minimum=0):
@@ -112,7 +114,10 @@ def classify(X, ids, cache, critical, stats):
     """Yield (id, p, p_low, p_high, failure). Input has one common sample mask."""
     def ordinary(block, names):
         stats["direct"] += len(names)
-        for i, result in zip(names, glmm.score_predictor_block(block.T, cache, compute_spa_adjustment=False)):
+        started = clock()
+        scores = glmm.score_predictor_block(block.T, cache, compute_spa_adjustment=False)
+        stats["direct_ns"] += clock()-started
+        for i, result in zip(names, scores):
             if result.status != "OK":
                 yield int(i), None, None, None, result.status
             elif result.p_score <= threshold:
@@ -122,11 +127,13 @@ def classify(X, ids, cache, critical, stats):
     threshold, cutoff = critical
     guard = 1e-7 * max(1., cutoff)
     if len(ids) < 4:
+        stats["direct_small"] += len(ids)
         yield from ordinary(X, ids)
         return
     try:
         projection = Projection(cache)
     except ArithmeticError:
+        stats["direct_projection_failure"] += len(ids)
         yield from ordinary(X, ids)
         return
     residual = cache["y"]-cache["mu"]
@@ -134,7 +141,9 @@ def classify(X, ids, cache, critical, stats):
     a = X[centre(X)]
     qa = projection.apply(a)
     stats["anchor_projections"] += 1
-    radius = int(np.count_nonzero(X != a, axis=1).max())
+    changed = X != a
+    distances = np.count_nonzero(changed, axis=1)
+    radius = int(distances.max())
     lo, hi = interval(a @ residual, a @ qa, radius)
     if np.isfinite(hi) and hi < cutoff-guard:
         stats["bounded_negative"] += len(X)
@@ -145,13 +154,25 @@ def classify(X, ids, cache, critical, stats):
         for i in ids:
             yield int(i), None, pmin, pmax, None
         return
-    # Wide leaves are cheaper to score in one ordinary batch.
-    if np.count_nonzero(np.any(X != a, axis=0)) > 32:
+    # The kernel works on the union. A large union can hide individually close rows.
+    union = int(np.count_nonzero(changed.any(axis=0)))
+    stats["hamming_batches"] += 1
+    stats["hamming_rows"] += len(ids)
+    stats["hamming_sum"] += int(distances.sum())
+    stats["hamming_union_sum"] += union
+    if union > MAX_UNION:
+        stats["direct_wide"] += len(ids)
+        stats["wide_batches"] += 1
+        stats["wide_rows_le_8"] += int(np.count_nonzero(distances <= 8))
+        stats["wide_batches_radius_le_8"] += int(radius <= 8)
         yield from ordinary(X, ids)
         return
+    started = clock()
     u, v = sparse_updates(projection, a, qa, residual, X)
     score = u*u / np.maximum(v, 1e-12)
     verify = ((v <= 1e-6) | ~np.isfinite(score) | (np.abs(score-cutoff) <= guard))
+    stats["sparse_ns"] += clock()-started
+    stats["direct_recheck"] += int(verify.sum())
     stats["incremental"] += int((~verify).sum())
     hits = (~verify) & (score > cutoff)
     for i, p in zip(ids[hits], chdtrc(1, score[hits])):
@@ -160,7 +181,14 @@ def classify(X, ids, cache, critical, stats):
         yield from ordinary(X[verify], ids[verify])
 
 
-def node_bounds(models, v, anchor, radius, y, mask, minimum):
+def timed_null(models, v, mask, stats):
+    started = clock()
+    result = models.null(v, mask.tobytes())
+    stats["null_ns"] += clock()-started
+    return result
+
+
+def node_bounds(models, v, anchor, radius, y, mask, minimum, stats):
     """Return an ineligible sentinel, or a conservative score interval."""
     if len(y) < max(4, 4*minimum):
         return None
@@ -174,9 +202,10 @@ def node_bounds(models, v, anchor, radius, y, mask, minimum):
     # Uncertain eligibility or a failed anchor cannot decide the group.
     if smallest-radius < max(1, minimum) or not models.depth[mask].any():
         return 0., np.inf
-    fit, cache = models.null(v, mask.tobytes())
+    fit, cache = timed_null(models, v, mask, stats)
     if not fit.converged or fit.status != "OK":
         return 0., np.inf
+    stats["node_anchor_scores"] += 1
     result = glmm.score_predictor_block(x, cache, compute_spa_adjustment=False)[0]
     if result.status != "OK":
         return 0., np.inf
@@ -199,7 +228,7 @@ def explore(models, v, root, mask, minimum, critical, stats, hits):
         if not n:
             continue
         stats["nodes_checked"] += 1
-        bounds = node_bounds(models, v, anchor, radius, y, mask, minimum)
+        bounds = node_bounds(models, v, anchor, radius, y, mask, minimum, stats)
         if bounds is None:
             stats["block_ineligible"] += n
             continue
@@ -225,6 +254,7 @@ def explore(models, v, root, mask, minimum, critical, stats, hits):
 
 def evaluate(models, job):
     """One response per worker task. Process all predictors on a joint mask together."""
+    started = clock()
     v, expected, minimum, critical = job
     stats, hits, errors = Counter(), [], []
     before = models.null.cache_info()
@@ -242,27 +272,34 @@ def evaluate(models, job):
     # Short mask runs and singletons share the packed eligibility pass.
     small = models.small
     small = small[:np.searchsorted(small, v)]
+    tick = clock()
     for start in range(0, len(small), 4096):
         ids = small[start:start+4096]
         ok, masks = eligibility(bits, v, ids, minimum)
         for i in np.flatnonzero(ok):
             eligible[masks[i].tobytes()].append(ids[i])
+    stats["eligibility_ns"] += clock()-tick
     checked = len(small)
     joint_masks = roots.keys() | eligible.keys()
     stats["response_mask_groups"] = len(joint_masks)
     for packed in sorted(joint_masks):
         mask = np.unpackbits(np.frombuffer(packed, dtype="u1"), count=len(models.depth)).astype(bool)
         pending = []
+        tick = clock()
+        null_before = stats["null_ns"]
         for root in roots.get(packed, ()):
             pending.extend(explore(models, v, root, mask, minimum, critical, stats, hits))
+        stats["hierarchy_ns"] += clock()-tick-(stats["null_ns"]-null_before)
         ids = eligible.get(packed, [])
         if pending:
+            tick = clock()
             leaves = np.concatenate(pending)
             checked += len(leaves)
             for start in range(0, len(leaves), 4096):
                 block = leaves[start:start+4096]
                 ok, _ = eligibility(bits, v, block, minimum)
                 ids.extend(block[ok])
+            stats["eligibility_ns"] += clock()-tick
         if not ids:
             continue
         stats["eligible"] += len(ids)
@@ -271,10 +308,11 @@ def evaluate(models, job):
         if not models.depth[mask].any():
             errors.extend((int(u), v, "ZERO_TREE_DEPTH") for u in ids)
             continue
-        fit, cache = models.null(v, mask.tobytes())
+        fit, cache = timed_null(models, v, mask, stats)
         if not fit.converged or fit.status != "OK":
             errors.extend((int(u), v, fit.status or "NULL_FAILURE") for u in ids)
             continue
+        tick = clock()
         ids = np.asarray(ids)
         ids = ids[np.argsort(models.rank[ids])]
         for start in range(0, len(ids), 128):
@@ -285,6 +323,9 @@ def evaluate(models, job):
                     errors.append((u, v, error))
                 else:
                     hits.append((u, v, p, lo, hi))
+        stats["leaves_ns"] += clock()-tick
+    stats["leaves_ns"] -= stats["direct_ns"] + stats["sparse_ns"]
+    stats["grouping_ns"] = clock()-started-sum(t for k,t in stats.items() if k.endswith("_ns"))
     stats["visited"] = checked + stats["block_ineligible"] + stats["block_decided"]
     after = models.null.cache_info()
     stats["null_fits"] = after.misses - before.misses
@@ -340,5 +381,21 @@ def scan(db, pool, args, work, count, threshold):
                  null_cache_hit=total["null_cache_hits"]/lookups if lookups else None)
     write_gzip(args.out/"score_failures.tsv.gz", ["predictor_pattern", "response_pattern", "status"],
                db.execute("SELECT u,v,status FROM failures ORDER BY v,u"))
-    return dict(complete_search="bounded", complete_unqueried=0, search_counts=dict(total), search_rates=rates,
+    return dict(complete_search="bounded", complete_unqueried=0, search_rates=rates,
+                **profile(total),
                 **{k: total[k] for k in ("incomplete_pairs", "incomplete_eligible", "incomplete_failed")})
+
+
+def profile(total):
+    """Summarise committed response jobs, including those recovered on resume."""
+    seconds = {key: total[key+"_ns"]/1e9 for key in
+               ("null", "eligibility", "hierarchy", "leaves", "direct", "sparse", "grouping")}
+    rows, batches = total["hamming_rows"], total["hamming_batches"]
+    hamming = dict(rows=rows, batches=batches, union_limit=MAX_UNION,
+                   mean_individual=total["hamming_sum"]/rows if rows else None,
+                   mean_union=total["hamming_union_sum"]/batches if batches else None,
+                   wide_batches=total["wide_batches"], wide_rows=total["direct_wide"],
+                   wide_rows_le_8=total["wide_rows_le_8"],
+                   wide_batches_radius_le_8=total["wide_batches_radius_le_8"])
+    counts = {k:v for k,v in total.items() if not k.endswith("_ns") and not k.startswith(("hamming_", "wide_"))}
+    return dict(search_counts=counts, search_worker_seconds=seconds, hamming=hamming)

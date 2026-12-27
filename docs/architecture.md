@@ -1,6 +1,6 @@
 # Package architecture
 
-KOVAR 0.9.6 includes the three-tool assembly workflow, direct graph discovery
+KOVAR 0.9.7 includes the three-tool assembly workflow, direct graph discovery
 and optional downstream tools. Benchmarks run separately.
 
 | Stage | Modules |

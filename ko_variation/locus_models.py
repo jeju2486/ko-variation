@@ -6,6 +6,7 @@ import csv
 from functools import lru_cache
 import gzip
 import json
+from time import perf_counter
 
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -134,7 +135,8 @@ class Models:
         self.cohort, self.null = cohort, null
         self.tree = tree if tree_effects else None
 
-    def score(self, job):
+    def score(self, job, timing=None):
+        start_time = perf_counter()
         response, start, end, minimum, threshold = job
         y = self.calls[self.reps[response]]
         ids = self.partial[start:end] if self.complete[response] else np.arange(start, end)
@@ -146,16 +148,24 @@ class Models:
         for j in np.flatnonzero((cell_min >= minimum) & (joint.sum(axis=1) >= 4)):
             groups[joint[j].tobytes()].append(j)
         hits, failures = [], []
+        if timing is not None:
+            timing["eligibility"] = perf_counter()-start_time
         for key, group in groups.items():
             if not self.depth[np.frombuffer(key, dtype=bool)].any():
                 failures.extend((int(ids[j]), response, "ZERO_TREE_DEPTH") for j in group)
                 continue
+            tick = perf_counter()
             fit, cache = self.null(response, key)
+            if timing is not None:
+                timing["null"] += perf_counter()-tick
             if not fit.converged or fit.status != "OK":
                 failures.extend((int(ids[j]), response, fit.status) for j in group)
                 continue
             X = x[group][:, np.frombuffer(key, dtype=bool)].T
+            tick = perf_counter()
             scores = glmm.score_predictor_block(X, cache, compute_spa_adjustment=False)
+            if timing is not None:
+                timing["direct"] += perf_counter()-tick
             for j, score in zip(group, scores):
                 if score.status != "OK":
                     failures.append((int(ids[j]), response, score.status))
@@ -199,7 +209,8 @@ def initialize(work, tree_path, samples, tree_nulls, tree_effects):
 
 
 def score(job):
-    return _models.score(job)
+    timing = dict(null=0., direct=0.)
+    return _models.score(job, timing), timing
 
 
 def effect(pair):
@@ -225,10 +236,11 @@ def scan_partial(db, pool, args, work, threshold):
     results = bounded_map(pool, score, jobs(), args.threads, ordered=False)
     for batch in batches(results, 32):
         with db:
-            for v, first, n, eligible, hits, failures in batch:
+            for (v, first, n, eligible, hits, failures), timing in batch:
                 db.executemany("INSERT INTO partial_hits VALUES(?,?,?)", hits)
                 db.executemany("INSERT INTO failures VALUES(?,?,?)", failures)
-                db.execute("INSERT INTO scanned VALUES(?,?,?,?)", (v, first, n, eligible))
+                db.execute("INSERT INTO scanned VALUES(?,?,?,?,?,?,?)",
+                           (v, first, n, eligible, timing["eligibility"], timing["null"], timing["direct"]))
 
 
 def bounded_job(job):

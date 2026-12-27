@@ -137,7 +137,8 @@ def compare(root, n, width, seed):
         out = root/name
         calculate.main(["--input",str(data),"--tree",str(root/"tree"),"--out",str(out),"--mode",name])
         stats = read_json(out/"calculation_summary.json")
-        runs[name] = {k:stats[k] for k in ("seconds","patterns","bonferroni_tests","distance_rows","beta_status")}
+        runs[name] = {k:stats[k] for k in ("seconds","patterns","bonferroni_tests","distance_rows","beta_status",
+                                          "wall_seconds","elapsed_seconds","search_worker_seconds","effect_reuse")}
         decisions.append({(r["predictor_locus"],r["response_locus"]):
                           (r["distance_status"],r["min_gap_bp"],r["measured"],r["beta_status"])
                           for r in table(out/"associations.tsv.gz")})
@@ -154,7 +155,10 @@ def compare(root, n, width, seed):
             for r in table(root/"reference"/"associations.tsv.gz") if r["beta_status"] == "OK"}
     lost = [(full[left[k]]-full[right[k]])*(1 if k[2]=="positive" else -1)
             for k in left.keys() & right.keys() if left[k]!=right[k] and right[k] in full]
+    reference, production = runs["reference"], runs["production"]
     return dict(width=width, runs=runs, missing=len(a.keys()-b.keys()), extra=len(b.keys()-a.keys()),
+                elapsed_speedup=reference["elapsed_seconds"]/production["elapsed_seconds"],
+                hamming=stats["hamming"], rates=stats["search_rates"],
                 changed=sum(a[k]!=b[k] for k in a.keys() & b.keys()),
                 signed_bins=len(left.keys() | right.keys()),
                 peak_changes=sum(left.get(k)!=right.get(k) for k in left.keys() | right.keys()),

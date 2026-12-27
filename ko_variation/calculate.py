@@ -9,7 +9,7 @@ import gzip
 from importlib.metadata import version
 import math
 from pathlib import Path
-import time
+from time import perf_counter as clock
 
 from .memory_budget import guard_blas_environment
 guard_blas_environment()
@@ -32,7 +32,7 @@ COLUMNS = ["predictor_locus", "response_locus", "predictor_pattern", "response_p
            "unchecked", "missing_call_samples", "inferred_samples"]
 
 
-def prepare(args, manifest, work):
+def prepare(args, manifest, work, timing):
     ready = work / "prepared.json"
     if ready.exists():
         info = read_json(ready)
@@ -55,8 +55,10 @@ def prepare(args, manifest, work):
     info = models.index_patterns(work, args.out, samples, args.min_maf,
                                  write_fasta=args.search != "bounded")
     if args.search == "bounded" or args.effect_backend == "neighbour":
+        tick = clock()
         masks = bounded_loci.prepare(args.input, work, "similar_loci.npy" in manifest["products"],
                                     args.min_cell_count if args.search == "bounded" else None)
+        timing["index_build"] = clock()-tick
         if masks is not None:
             info["active_mask_summary"] = masks
     paths = list(work.glob("*.npy"))
@@ -79,18 +81,26 @@ def scan(args, work, info, db, pool):
                     **bounded_loci.scan(db, pool, args, work, info["patterns"], args.alpha/family))
     complete = models.scan_complete(args, work, family, info["complete_patterns"])
     models.scan_partial(db, pool, args, work, args.alpha/family)
-    tested, eligible = db.execute("SELECT coalesce(sum(n),0),coalesce(sum(eligible),0) FROM scanned").fetchone()
+    tested, eligible, cells, nulls, direct = db.execute(
+        "SELECT coalesce(sum(n),0),coalesce(sum(eligible),0),total(cell_s),total(null_s),total(direct_s) "
+        "FROM scanned").fetchone()
     if tested != possible-math.comb(info["complete_patterns"], 2):
         raise RuntimeError("Incomplete pair coverage")
     write_gzip(args.out/"incomplete_failures.tsv.gz", ["predictor_pattern", "response_pattern", "status"],
                db.execute("SELECT u,v,status FROM failures ORDER BY v,u"))
+    complete_times = Counter(complete.get("runtime_totals", {}))
+    complete_times.update(complete.get("prefit_runtime_totals", {}))
     return dict(bonferroni_tests=family, raw_p_threshold=args.alpha/family, incomplete_pairs=tested,
+                search_worker_seconds=dict(null=nulls+complete_times["null_fit_worker_seconds"],
+                                           eligibility=cells+complete_times["decode_and_eligibility_worker_seconds"],
+                                           direct=direct+complete_times["exact_worker_seconds"],
+                                           bounds=complete_times["bounds_worker_seconds"]),
                 incomplete_eligible=eligible, incomplete_failed=db.execute("SELECT count(*) FROM failures").fetchone()[0],
                 complete_search=args.search, complete_unqueried=complete.get("unqueried_pairs", 0),
                 complete_decisions=complete.get("counts_by_final_decision", {}))
 
 
-def measure(folder, work, db, indexed=None, skip=0):
+def measure(folder, work, db, indexed=None, skip=0, timing=None):
     """Stream measurements once. A consensus assignment never provides a measured gap."""
     calls = np.load(work/"calls.npy", mmap_mode="r")
     patterns = np.load(work/"patterns.npy", mmap_mode="r")
@@ -101,15 +111,26 @@ def measure(folder, work, db, indexed=None, skip=0):
         skipped = np.array([int(r["unchecked"]) for r in csv.DictReader(stream, delimiter="\t")], dtype=bool)
     if indexed is None:
         indexed = (folder/"placed.bin").exists()
+    if timing is None:
+        timing = Counter()
     if indexed:
         query = locus_index.indexed_gaps(folder, calls.shape, lengths, circles, skipped)
-        for chunk, batch in enumerate(batches(pairs, 512), 1):
-            u, v = np.array([pair[:2] for pair in batch]).T
-            for pair, data in zip(batch, query(u, v)):
-                yield (*pair, *data)
-            if chunk % 512 == 0:
-                print(f"[calculate] {skip+chunk*512:,} significant locus pairs measured", flush=True)
-        return
+    else:
+        query = legacy_query(folder, work, calls, lengths, circles, skipped)
+    count = skip
+    for batch in batches(pairs, 512):
+        tick = clock()
+        u, v = np.array([pair[:2] for pair in batch]).T
+        results = query(u, v) if indexed else list(query(u, v))
+        timing["gap_queries"] += clock()-tick
+        for pair, data in zip(batch, results, strict=True):
+            yield (*pair, *data)
+        count += len(batch)
+        if count % 262144 == 0:
+            print(f"[calculate] {count:,} significant locus pairs measured", flush=True)
+
+
+def legacy_query(folder, work, calls, lengths, circles, skipped):
     # Unitig-major catalogue arrives in blocks. Use a disk-backed coordinate index.
     chrom = np.memmap(work/"contig.tmp", mode="w+", shape=calls.shape, dtype="i4")
     pos = np.memmap(work/"start.tmp", mode="w+", shape=calls.shape, dtype="i8")
@@ -119,17 +140,13 @@ def measure(folder, work, db, indexed=None, skip=0):
         rows = rows[(rows["locus"] >= 0) & (rows["evidence"] != 3)]
         key = rows["locus"], rows["sample"]
         chrom[key], pos[key] = rows["contig"], rows["start"]
-    count = skip
-    for batch in batches(pairs, 512):
-        u, v = np.array([pair[:2] for pair in batch]).T
+    def query(u, v):
         hits = evidence(calls, chrom, pos, lengths, circles, u, v, 0)
         inferred = (((calls[u] == 1) & (chrom[u] < 0)) | ((calls[v] == 1) & (chrom[v] < 0))).sum(1)
-        for pair, item, n in zip(batch, hits, inferred):
+        for item, n in zip(hits, inferred, strict=True):
             _, gap, *coverage = item
-            yield (*pair, gap, *coverage, n)
-        count += len(batch)
-        if count % 262144 == 0:
-            print(f"[calculate] {count:,} significant locus pairs measured", flush=True)
+            yield gap, *coverage, n
+    return query
 
 
 def distance_rows(path, cutoff):
@@ -160,18 +177,24 @@ def neighbour_groups(db, scope, order):
                 raise ValueError("Partially committed effect group")
 
 
-def fit_neighbours(args, db, pool, path):
+def fit_neighbours(args, db, pool, path, timing):
     # Use the existing result table as a disk-backed set of distinct distal pattern
     # pairs. A pair may expand to both local and distal loci, in any file order.
     scope = args.distal_bp
-    if not db.execute("SELECT 1 FROM indexed_cutoffs WHERE scope=?", (scope,)).fetchone():
+    tick = clock()
+    state = db.execute("SELECT complete FROM indexed_cutoffs WHERE scope=?", (scope,)).fetchone()
+    if state and state[0]:
+        return 0
+    if state is None:
         keys = ((scope, *key) for _, status, key in distance_rows(path, scope) if status == "DISTAL")
         for batch in batches(keys, 16384):
             with db:
                 db.executemany("INSERT OR IGNORE INTO effects(scope,u,v,status) VALUES(?,?,?,'PENDING')", batch)
         with db:
-            db.execute("INSERT INTO indexed_cutoffs VALUES(?)", (scope,))
+            db.execute("INSERT INTO indexed_cutoffs VALUES(?,0)", (scope,))
     order = np.argsort(np.load(args.out/"checkpoints"/"sorted_patterns.npy"))
+    timing["effect_index"] = clock()-tick
+    tick = clock()
     jobs = neighbour_groups(db, scope, order)
     fitted = 0
     for records in bounded_map(pool, models.neighbour_job, jobs, args.threads, ordered=False):
@@ -180,17 +203,21 @@ def fit_neighbours(args, db, pool, path):
                            "WHERE scope=? AND u=? AND v=?",
                            ((*result, scope, u, v) for u, v, *result in records))
         fitted += len(records)
+    # A restart after the last job but before this commit just scans cached groups.
+    with db:
+        db.execute("UPDATE indexed_cutoffs SET complete=1 WHERE scope=?", (scope,))
+    timing["effect_jobs"] = clock()-tick
     return fitted
 
 
 EXPORT_ROWS = 1024
 
 
-def export(args, db, pool, path):
+def export(args, db, pool, path, timing):
     counts, fits = Counter(), Counter()
     neighbour = args.effect_backend == "neighbour"
     scope = args.distal_bp if neighbour else -1
-    fitted = fit_neighbours(args, db, pool, path) if neighbour else 0
+    fitted = fit_neighbours(args, db, pool, path, timing) if neighbour else 0
     provenance = ["anchor_predictor", "changed_samples", "audit_abs_error"]
 
     def rows():
@@ -200,8 +227,9 @@ def export(args, db, pool, path):
             for key in cache:
                 cache[key] = db.execute("SELECT beta,status,method,anchor,k,error FROM effects "
                                         "WHERE scope=? AND u=? AND v=?", (scope, *key)).fetchone()
-            if not neighbour:
+            if not neighbour and cache:
                 pending = [key for key, val in cache.items() if val is None]
+                tick = clock()
                 jobs = bounded_map(pool, models.effect, pending, args.threads, ordered=False)
                 for records in batches(jobs, 16):
                     with db:
@@ -210,6 +238,7 @@ def export(args, db, pool, path):
                     fitted += len(records)
                     for u, v, *result in records:
                         cache[u, v] = (*result, None, None, None)
+                timing["effect_jobs"] += clock()-tick
             for row, status, key in batch:
                 counts[status] += 1
                 if status == "DISTAL":
@@ -229,31 +258,39 @@ def export(args, db, pool, path):
                                                "WHERE scope=? ORDER BY v,u", (scope,)))
     audited, mae, maximum = db.execute("SELECT count(error),avg(error),max(error) FROM effects WHERE scope=?",
                                        (scope,)).fetchone()
+    methods = dict(db.execute("SELECT method,count(*) FROM effects WHERE scope=? GROUP BY method", (scope,)))
+    attempted = sum(methods.values())
+    approximated = methods.get("NEIGHBOUR", 0)
     return dict(distance_counts=dict(counts), beta_status=dict(fits), new_fits=fitted,
                 audit=dict(compared=audited, mean_abs_error=mae, max_abs_error=maximum),
-                cached_effect_methods=dict(db.execute("SELECT method,count(*) FROM effects "
-                                                      "WHERE scope=? GROUP BY method", (scope,))))
+                cached_effect_methods=methods,
+                effect_reuse=dict(distinct_pairs=attempted, approximated=approximated,
+                                  approximation_fraction=approximated/attempted if attempted else None,
+                                  repeated_distal_rows=counts["DISTAL"]-attempted if neighbour else None))
 
 
-def run(args, manifest, identity):
+def run(args, manifest, identity, started):
     work = args.out/"checkpoints"
     work.mkdir(exist_ok=True)
     evidence_path = args.out/"distance_evidence.tsv.gz"
     stage = work/"measured.json"
-    start = time.monotonic()
+    start = clock()
+    timing = Counter(input_validation=start-started, index_build=0., gap_queries=0.,
+                     effect_index=0., effect_jobs=0.)
     with closing(connect(work/"calculation.sqlite")) as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS scanned(v INTEGER,start INTEGER,n INTEGER,eligible INTEGER,
+                                          cell_s REAL,null_s REAL,direct_s REAL,
                                           PRIMARY KEY(v,start)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS partial_hits(u INTEGER,v INTEGER,p REAL,PRIMARY KEY(v,u)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS failures(u INTEGER,v INTEGER,status TEXT,PRIMARY KEY(v,u)) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS indexed_cutoffs(scope INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS indexed_cutoffs(scope INTEGER PRIMARY KEY,complete INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS effects(scope INTEGER,u INTEGER,v INTEGER,beta REAL,status TEXT,
                                     method TEXT,anchor INTEGER,k INTEGER,error REAL,
                                     PRIMARY KEY(scope,v,u)) WITHOUT ROWID;
         """)
-        info = prepare(args, manifest, work)
-        prepared = time.monotonic()
+        info = prepare(args, manifest, work, timing)
+        prepared = clock()
         init = (work, args.tree, manifest["samples"], args.null_backend == "tree", args.effect_backend == "tree")
         with process_pool(args.threads, models.initialize, init) as pool:
             reused = stage.exists()
@@ -266,24 +303,32 @@ def run(args, manifest, identity):
                 print("[calculate] reusing significance and physical gaps", flush=True)
             else:
                 summary = scan(args, work, info, db, pool)
-                searched = time.monotonic()
+                searched = clock()
                 def remaining(skip):
-                    return measure(args.input, work, db, "placed.bin" in manifest["products"], skip)
+                    return measure(args.input, work, db, "placed.bin" in manifest["products"], skip, timing)
                 summary["distance_rows"], checksum = write_distances(
                     evidence_path, work/"distance_progress.json", COLUMNS, remaining)
                 atomic_json(stage, dict(summary=summary, digest=checksum))
                 for name in ("start.tmp", "contig.tmp"):
                     (work/name).unlink(missing_ok=True)
-            measured = time.monotonic()
-            effects = export(args, db, pool, evidence_path)
+            measured = clock()
+            effects = export(args, db, pool, evidence_path, timing)
+            exported = clock()
+    hashes = {key:digest(args.out/name) for key,name in
+              (("associations_digest","associations.tsv.gz"), ("effects_digest","effect_sizes.tsv.gz"))}
+    finished = clock()
+    timing.update(prepare=prepared-start-timing["index_build"], search=searched-prepared,
+                  distance_io_and_expansion=measured-searched-timing["gap_queries"],
+                  export_io=exported-measured-timing["effect_jobs"]-timing["effect_index"],
+                  shutdown_and_hashes=finished-exported)
     summary.update(info, **effects, samples=len(manifest["samples"]), distal_bp=args.distal_bp,
                    dataset=identity["dataset"], reused_distances=reused,
-                   associations_digest=digest(args.out/"associations.tsv.gz"),
-                   effects_digest=digest(args.out/"effect_sizes.tsv.gz"),
+                   **hashes, wall_seconds=dict(timing), elapsed_seconds=finished-started,
                    seconds=dict(prepare=prepared-start, search=searched-prepared, distance=measured-searched,
-                                export_and_effects=time.monotonic()-measured),
+                                export_and_effects=finished-measured),
                    limitation="Unknown or unchecked placements may conceal proximity.")
     atomic_json(args.out/"calculation_summary.json", summary)
+    print("[calculate] elapsed seconds | " + " | ".join(f"{k}={v:.3f}" for k,v in timing.items()))
     print(f"[calculate] {summary['distance_counts']} | {effects['new_fits']} new effect attempts")
 
 
@@ -326,6 +371,7 @@ def main(argv=None):
         from .tree_null import compiled_contrasts
         if compiled_contrasts is None:
             p.error("Install the tree extra for compiled tree calculations")
+    started = clock()
     manifest = calculation_dataset(args.input, args.search == "bounded" or args.effect_backend == "neighbour")
     if len(manifest["samples"]) < 4:
         p.error("At least four samples required")
@@ -339,7 +385,7 @@ def main(argv=None):
                                       "glmm", "kinship", "discovery_store", "discovery_score", "discovery_search",
                                       "discovery_nulls", "coarse_screen", "tree_score", "tree_null", "locus_tree"))
     with output_dir(args.out, "calculation", identity, args.resume), threadpool_limits(limits=1):
-        run(args, manifest, identity)
+        run(args, manifest, identity, started)
     return 0
 
 
