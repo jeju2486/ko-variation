@@ -4,6 +4,7 @@ import csv
 import gzip
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ import numpy as np
 from scipy.special import chdtri
 
 from ko_variation import bounded_loci as bounds, calculate, glmm, locus_index, locus_results
-from ko_variation import neighbour_effect, neighbourhood, reconstruct, visualise
+from ko_variation import distance_checkpoint, neighbour_effect, neighbourhood, reconstruct, visualise
 from ko_variation.dataset import OCCURRENCE, SCHEMA
 from ko_variation.discovery_store import atomic_json, digest, write_gzip
 from ko_variation.local_fit import Projection, sparse_updates
@@ -62,6 +63,68 @@ def example(root):
 
 
 class Neighbours(unittest.TestCase):
+    @patch.object(distance_checkpoint, "PART_ROWS", 2)
+    def test_distance_restart_and_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, state = Path(tmp)/"rows.gz", Path(tmp)/"progress.json"
+            calls = []
+
+            def source(skip):
+                calls.append(skip)
+                for i in range(skip, 6):
+                    if i == 3 and not skip:
+                        raise RuntimeError("interrupted")
+                    yield i, None
+
+            def write():
+                return distance_checkpoint.write_distances(out, state, ["i", "gap"], source)
+
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                write()
+            self.assertFalse(out.exists())
+            part = Path(tmp)/"rows.gz.partial"
+            valid = part.read_bytes()
+            part.write_bytes(valid[:-1])
+            with self.assertRaisesRegex(ValueError, "Truncated"):
+                write()
+            part.write_bytes(b"!" + valid[1:])
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                write()
+            part.write_bytes(valid + b"uncommitted tail")
+            result = write()
+            self.assertEqual(result, (6, digest(out)))
+            self.assertEqual(write(), result)  # Restart after rename.
+            self.assertEqual(calls, [0, 2])
+            self.assertEqual(read(out), [{"i":str(i), "gap":""} for i in range(6)])
+
+    def test_resume_within_expansion(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("CREATE TABLE partial_hits(u,v,p); CREATE TABLE bounded_hits(u,v,p,lo,hi);"
+                         "INSERT INTO bounded_hits VALUES(0,1,NULL,0,0),(0,2,NULL,0,0);")
+        def suffix(n):
+            return list(locus_results.expanded(None, db, np.array([0,0,1,1,2]), n))
+        all_rows = suffix(0)
+        self.assertEqual(len(all_rows), 6)
+        for i in range(7):
+            self.assertEqual(suffix(i), all_rows[i:])
+        with self.assertRaises(ValueError):
+            suffix(7)
+
+    def test_group_membership_survives_partial_resume(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE effects(scope,u,v,status,PRIMARY KEY(scope,v,u))")
+        order = np.random.default_rng(9).permutation(260)
+        db.executemany("INSERT INTO effects VALUES(5,?,300,'PENDING')", ((i,) for i in range(259,-1,-1)))
+        groups = list(calculate.neighbour_groups(db, 5, order))
+        self.assertEqual([len(g) for _,g in groups], [128,128,4])
+        db.executemany("UPDATE effects SET status='OK' WHERE u=?", ((u,) for u in groups[1][1]))
+        self.assertEqual(list(calculate.neighbour_groups(db, 5, order)), [groups[0], groups[2]])
+        db.execute("UPDATE effects SET status='OK' WHERE u=?", (groups[0][1][0],))
+        with self.assertRaisesRegex(ValueError, "Partially committed"):
+            list(calculate.neighbour_groups(db, 5, order))
+
     def test_sparse_and_bounds(self):
         rng = np.random.default_rng(23)
         n = 180
@@ -295,6 +358,7 @@ class Neighbours(unittest.TestCase):
             self.assertEqual(stats["bonferroni_tests"], 105)
             self.assertEqual(stats["search_counts"]["globally_ineligible"], 105)
             self.assertEqual(stats["search_counts"]["visited"], 105)
+            self.assertEqual(stats["active_mask_summary"]["distinct_masks"], 0)
             self.assertEqual(stats["search_counts"]["eligible"], 0)
             self.assertEqual(read(out/"associations.tsv.gz"), [])
             self.assertFalse((out/"checkpoints/complete.fa").exists())
@@ -332,6 +396,14 @@ class Neighbours(unittest.TestCase):
             self.assertGreater(stats["audit"]["compared"], 0)
             self.assertGreater(stats["incomplete_eligible"], 0)
             self.assertEqual(stats["search_counts"]["visited"], 105)
+            self.assertEqual(stats["active_mask_summary"]["distinct_masks"], 2)
+            c = stats["search_counts"]
+            self.assertEqual(sum(c[k] for k in ("individual_pairs", "score_bound_pairs",
+                                                "ineligible_pairs", "unscored_failures")), 105)
+            with patch.object(calculate, "EXPORT_ROWS", 2), patch.object(distance_checkpoint, "PART_ROWS", 4):
+                other = root/"other"
+                calculate.main(base+["--out", str(other), "--mode", "production"])
+                self.assertEqual(pairs(other), b)
             calculate.main(cmd+["--resume"])
             self.assertEqual(pairs(fast), b)
             self.assertEqual(json.loads((fast/"calculation_summary.json").read_text())["new_fits"],0)

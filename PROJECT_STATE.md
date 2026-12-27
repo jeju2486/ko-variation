@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 2 now supports `--mode reference` and `--mode production`. Reuse Tool 1,
+  start a new Tool 2 directory and leave earlier runs on their matching code.
+  Verified distance prefixes resume between gzip members. Neighbour groups
+  are independent of export batches. Mask, null reuse and decision counts are
+  reported separately. [Synthetic comparisons and held-out refits](benchmarks/README.md#tool-2-decision-and-effect-checks)
+  leave the production four-cell minimum, orientation and threshold unchanged.
+  Full-cohort accuracy and speed remain open.
 - Tool 2 `--search bounded` now builds a multilevel hierarchy within each
   missingness mask. Impossible margins skip traversal with the full testing
   denominator preserved. Unresolved comparisons use sparse or direct scores.

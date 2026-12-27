@@ -41,7 +41,7 @@ def prepare(folder, work, indexed=True, minimum=0):
             # Each margin must supply two cells. Intersecting masks can only reduce it.
             active[rows] &= matches.sum(1) >= 2*minimum
     np.save(work/"active.npy", np.flatnonzero(active))
-    build_tree(work, packed, order[active[order]])
+    return build_tree(work, packed, order[active[order]])
 
 
 def build_tree(work, packed, order):
@@ -77,6 +77,10 @@ def build_tree(work, packed, order):
     np.save(work/"members.npy", np.concatenate(members) if members else order[:0])
     np.save(work/"roots.npy", np.asarray(roots, dtype=np.int64))
     np.save(work/"small.npy", np.sort(np.concatenate(small)) if small else order[:0])
+    sizes = np.diff(np.r_[0, cuts, len(order)]) if len(order) else np.array([])
+    return dict(active_patterns=len(order), distinct_masks=len(sizes),
+                singleton_masks=int((sizes == 1).sum()),
+                median_patterns_per_mask=float(np.median(sizes)) if len(sizes) else None)
 
 
 def eligibility(bits, response, ids, minimum):
@@ -223,10 +227,14 @@ def evaluate(models, job):
     """One response per worker task. Process all predictors on a joint mask together."""
     v, expected, minimum, critical = job
     stats, hits, errors = Counter(), [], []
+    before = models.null.cache_info()
     roots, eligible = defaultdict(list), defaultdict(list)
     bits = models.binary
     observed = bits[v, 0] | bits[v, 1]
     for root in models.roots:
+        start, end = models.nodes[root][:2]
+        if models.members[start] >= v:
+            continue
         anchor = models.nodes[root][2]
         key = ((bits[anchor, 0] | bits[anchor, 1]) & observed).tobytes()
         roots[key].append(root)
@@ -240,7 +248,9 @@ def evaluate(models, job):
         for i in np.flatnonzero(ok):
             eligible[masks[i].tobytes()].append(ids[i])
     checked = len(small)
-    for packed in sorted(roots.keys() | eligible.keys()):
+    joint_masks = roots.keys() | eligible.keys()
+    stats["response_mask_groups"] = len(joint_masks)
+    for packed in sorted(joint_masks):
         mask = np.unpackbits(np.frombuffer(packed, dtype="u1"), count=len(models.depth)).astype(bool)
         pending = []
         for root in roots.get(packed, ()):
@@ -276,6 +286,10 @@ def evaluate(models, job):
                 else:
                     hits.append((u, v, p, lo, hi))
     stats["visited"] = checked + stats["block_ineligible"] + stats["block_decided"]
+    after = models.null.cache_info()
+    stats["null_fits"] = after.misses - before.misses
+    stats["null_cache_hits"] = after.hits - before.hits
+    stats["failed_pairs"] = len(errors)
     if stats["visited"] != expected:
         raise RuntimeError(f"Incomplete bounded pair coverage for response {v}")
     stats["incomplete_failed"] = sum(int(not (models.complete[u] and models.complete[v])) for u,v,_ in errors)
@@ -313,7 +327,18 @@ def scan(db, pool, args, work, count, threshold):
             print(f"[bounded] {total['visited']:,} accounted for, {total['eligible']:,} eligible", flush=True)
     if total["visited"] != comb(count, 2):
         raise RuntimeError("Incomplete bounded pair coverage")
+    total["individual_pairs"] = total["direct"] + total["incremental"]
+    total["score_bound_pairs"] = total["bounded_negative"] + total["bounded_positive"]
+    total["ineligible_pairs"] = total["visited"] - total["eligible"]
+    total["unscored_failures"] = total["eligible"] - total["individual_pairs"] - total["score_bound_pairs"]
+    if not 0 <= total["unscored_failures"] <= total["failed_pairs"]:
+        raise RuntimeError("Inconsistent bounded decision counts")
+    lookups = total["null_cache_hits"] + total["null_fits"]
+    rates = dict(individual=total["individual_pairs"]/total["visited"],
+                 score_bound=total["score_bound_pairs"]/total["visited"],
+                 ineligible=total["ineligible_pairs"]/total["visited"],
+                 null_cache_hit=total["null_cache_hits"]/lookups if lookups else None)
     write_gzip(args.out/"score_failures.tsv.gz", ["predictor_pattern", "response_pattern", "status"],
                db.execute("SELECT u,v,status FROM failures ORDER BY v,u"))
-    return dict(complete_search="bounded", complete_unqueried=0, search_counts=dict(total),
+    return dict(complete_search="bounded", complete_unqueried=0, search_counts=dict(total), search_rates=rates,
                 **{k: total[k] for k in ("incomplete_pairs", "incomplete_eligible", "incomplete_failed")})

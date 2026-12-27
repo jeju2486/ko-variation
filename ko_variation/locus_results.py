@@ -1,5 +1,5 @@
 """Physical gap evidence and expansion of significant pattern pairs."""
-from itertools import chain, product
+from itertools import chain, islice, product
 
 import numpy as np
 
@@ -40,7 +40,7 @@ def evidence(calls, chrom, start, lengths, circles, u, v, cutoff):
         yield status, distance, both, known, missing, skipped, na
 
 
-def expanded(work, db, patterns):
+def expanded(work, db, patterns, skip=0):
     members = [[] for _ in range(int(patterns.max())+1)]
     for locus in np.flatnonzero(patterns >= 0):
         members[patterns[locus]].append(int(locus))
@@ -50,5 +50,12 @@ def expanded(work, db, patterns):
     else:
         hits = chain(complete_hits(work), partial)
     for a, b, p, low, high in hits:
-        for x, y in product(members[a], members[b]):
+        size = len(members[a]) * len(members[b])
+        if skip >= size:
+            skip -= size
+            continue
+        for x, y in islice(product(members[a], members[b]), skip, None):
             yield x, y, a, b, p, low, high
+        skip = 0
+    if skip:
+        raise ValueError("Saved distance rows exceed expanded pair count")

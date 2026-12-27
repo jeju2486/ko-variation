@@ -4,8 +4,8 @@ These optional paths run in the three [existing tools](three_tools.md). Start
 with a small representative panel and keep separate output directories for the
 reference and accelerated calculations. Old completed datasets remain readable.
 Existing Tool 1 datasets remain usable. Start Tool 2 in a new output directory
-when upgrading from the fixed-bucket search. Its older calculation checkpoints
-use a different unit of work. Repeat the new command with `--resume` to continue.
+when upgrading from any earlier calculation revision, including bounded search
+with export-batch groups. Old code fingerprints and effect groups differ. Repeat the new command with `--resume` to continue.
 
 ## Example
 
@@ -15,7 +15,7 @@ kovar-reconstruct --fasta prepared_inputs/cohort.sample_ids.fasta \
     --assemblies assemblies --out reconstructed --threads 2
 
 kovar-calculate --input reconstructed --tree rooted.nwk \
-    --search bounded --effect-backend neighbour --distal-bp 10000 \
+    --mode production --distal-bp 10000 \
     --threads 4 --out results_bounded
 
 kovar-visualise --input reconstructed --results results_bounded \
@@ -24,8 +24,10 @@ kovar-visualise --input reconstructed --results results_bounded \
     --out detail --index views.sqlite --region 0:100,200:300
 ```
 
-On a small panel, omit both acceleration switches and change the output path to
-run the exhaustive dense reference. Use the same reconstructed input, tree and
+On a small panel, use `--mode reference` and change the output path to
+run the exhaustive dense reference. Both modes use dense nulls. Production
+uses bounded search and neighbour effects. For individual comparisons,
+use the separate search and backend flags instead of a preset. Use the same reconstructed input, tree and
 testing settings. Compare ordered pattern IDs, qualified locus pairs, signs,
 coefficient errors, failed fits, measured gaps and time by stage. Either switch
 can also be evaluated independently.
@@ -104,13 +106,34 @@ removed by the margin rule. `nodes_checked` counts hierarchy nodes examined,
 is already included in `bounded_positive` and `bounded_negative`.
 `score_failures.tsv.gz` records failures for complete and partial comparisons.
 
+The `active_mask_summary` describes distinct masks after the frequency and
+margin checks. `search_rates` divides individual, score-bound and ineligible
+pair counts by the full retained pair count. Unscored failures are separate.
+Individual counts include sparse and ordinary attempts. Anchor evaluations
+are work performed to bound a group, not additional hypotheses. The null
+cache hit rate counts repeated worker requests. Many predictors may share
+one request. `response_mask_groups` counts candidate joint masks per response
+before all eligibility checks, while `null_fits` counts actual cache misses.
+
+## Distance restart
+
+Distance output is a single gzip TSV with one header. Each compressed member
+holds up to 262,144 locus rows. After flushing the member, the coordinator
+atomically records the committed row count, byte offset and cumulative SHA-256.
+Repeating the command with `--resume` verifies this prefix before discarding
+an incomplete tail. It scans past committed expansions without recalculating
+their measurements. A truncated or corrupt committed prefix stops recovery.
+Keep the partial file and the entire checkpoint directory together.
+
 ## Neighbour effects
 
 `--effect-backend neighbour` acts only after statistical and distance
-selection. Identical pattern pairs share a single estimate. Within an export
-batch of 1,024 locus rows, distinct qualifying predictors are ordered by
-similarity in groups of up to 128 per response, then split by joint sample
-mask. Small groups, sparse cells and unusual patterns use full dense fits.
+selection. Identical pattern pairs share a single estimate. A first pass through the distance table
+indexes all distinct qualifying pattern pairs in SQLite for this cutoff.
+Predictors for each response are sorted by similarity, grouped in sets of
+up to 128 and then split by joint sample mask. Each job commits atomically.
+Changing the export buffer, repeated locus rows and restarting between jobs
+cannot change group boundaries. This costs one extra streaming read per cutoff. Small groups, sparse cells and unusual patterns use full dense fits.
 
 For an anchor fitted by PQL, freeze its last working response z, weights and
 phylogenetic variance. Project only the intercept out of the resulting

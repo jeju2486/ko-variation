@@ -8,6 +8,34 @@ outside the checkout, retaining identities, sample selections, checkpoints,
 comparison tables and figure source data. Numerical and candidate universes must
 match before comparing recovery percentages.
 
+## Tool 2 decision and effect checks
+
+Run from an installed development checkout. Choose a new JSON report path.
+
+```bash
+python benchmarks/calculation_validation.py --out validation.json --pairs 96
+python benchmarks/check_effects.py results_bounded --size 100 --seed 4703
+```
+
+The first command uses synthetic data only. It varies the four-cell gate
+(0, 1, 5, 20) on the same simulated pairs with the same prespecified family,
+including null and nonzero effects. It compares both response orientations
+and records failures separately. These sensitivity checks isolate the cell
+rule and do not apply a frequency filter. The rejection rate over generated
+pairs includes losses to eligibility and fit failure. Small samples cannot
+validate rare tail probabilities. Separately, three nested panels compare
+reference and production exports, distance classifications, fitted statuses,
+signed peak IDs in a four-bin-per-axis view, and all exported approximations.
+Timings include startup and file I/O. The slopes are descriptive for those
+panel sizes and do not establish asymptotic complexity.
+
+The second command reads a completed neighbour result and its checkpoints.
+It uniformly samples distinct exported NEIGHBOUR pattern pairs without
+replacement and refits them with dense PQL. It reports failures, signs,
+absolute-error quantiles and counts above the internal tolerance separately.
+No fitted output is changed. A full PQL fit is a computational reference,
+not a known true effect.
+
 ## Locus validation
 
 With the development checkout installed using `.[loci,tree]`, run

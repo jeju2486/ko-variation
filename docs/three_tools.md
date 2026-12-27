@@ -239,7 +239,7 @@ the other endpoint is absent. Unobserved placements can conceal proximity.
 To change only the cutoff, repeat the command with the new value and `--resume`.
 This updates exports in place and reuses complete distance evidence, tests and
 previous fits with the dense and tree backends. Neighbour estimates are cached
-separately by cutoff. Interrupted distance export restarts that stage. Other statistical
+separately by cutoff. Distance export [resumes from verified gzip members](accelerated_loci.md#distance-restart). Other statistical
 settings or a new tree require a new calculation output. The reconstruction is
 reusable in either case. Do not use legacy checkpoints here.
 
