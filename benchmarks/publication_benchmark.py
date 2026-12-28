@@ -51,9 +51,9 @@ def records(path):
         yield from csv.DictReader(f, delimiter="\t")
 
 
-def run(root, mode, width):
+def run(root, mode, width, options=None):
     out = root / mode
-    cmd = [sys.executable, "-m", "ko_variation.calculate", "--mode", mode, "--threads", "1",
+    cmd = [sys.executable, "-m", "ko_variation.calculate", *(options or ["--mode", mode]), "--threads", "1",
            "--input", root / "data", "--tree", root / "tree", "--out", out]
     peak = 0
     start = time.perf_counter()

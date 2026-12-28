@@ -421,6 +421,40 @@ class Neighbours(unittest.TestCase):
             calculate.main(cmd+["--resume"])
             self.assertEqual(json.loads((out/"calculation_summary.json").read_text())["new_fits"], 0)
 
+    def test_screen_settings_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = example(root)
+            out = root/"hierarchy"
+            cmd = ["--input", str(folder), "--tree", str(root/"tree"), "--out", str(out),
+                   "--search", "hierarchy"]
+            calculate.main(cmd)
+            identity = json.loads((out/"calculation_identity.json").read_text())
+            for name in ("coarse_screen", "coarse_retain"):
+                self.assertNotIn(name, identity["settings"])
+            stats = json.loads((out/"calculation_summary.json").read_text())
+            self.assertEqual(stats["coarse_screen"]["requested_pcs"], 40)
+            self.assertEqual(stats["coarse_screen"]["retained_fraction"], .1)
+            self.assertEqual(stats["bonferroni_tests"], 105)
+            calculate.main(cmd+["--resume", "--coarse-screen", "pc", "--coarse-retain", ".10"])
+            resumed = json.loads((out/"calculation_summary.json").read_text())
+            self.assertTrue(resumed["reused_distances"])
+            self.assertEqual(stats["coarse_screen"], resumed["coarse_screen"])
+            for change in (["--coarse-screen", "none"], ["--coarse-retain", ".01"]):
+                with self.assertRaisesRegex(ValueError, "Incompatible calculation"):
+                    calculate.main(cmd+["--resume"]+change)
+
+    def test_invalid_screen_settings(self):
+        cmd = ["--input", "unused", "--tree", "unused", "--out", "unused"]
+        for options in (["--search", "bounded", "--coarse-screen", "pc"],
+                        ["--mode", "reference", "--coarse-retain", ".1"],
+                        ["--search", "hierarchy", "--coarse-screen", "none", "--coarse-retain", "1"],
+                        ["--search", "hierarchy", "--coarse-retain", "0"],
+                        ["--search", "hierarchy", "--coarse-retain", "1.1"]):
+            with self.subTest(options=options), patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+                calculate.main(cmd+options)
+            self.assertEqual(error.exception.code, 2)
+
     def test_bounded_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

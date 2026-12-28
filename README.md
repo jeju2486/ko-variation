@@ -20,6 +20,10 @@ Tool 2 records [timing, Hamming distances and effect reuse](docs/accelerated_loc
 in `calculation_summary.json`. Keep the Tool 1 dataset and use a new Tool 2
 output directory when upgrading from 0.9.6.
 
+For [optional PC40 screening](docs/three_tools.md#optional-pc40-screening),
+use `kovar-calculate --search hierarchy`. Add `--coarse-screen none` to
+measure the same hierarchy without PC screening. Both can miss associations.
+
 For [bounded scoring, neighbour estimates and indexed views](docs/accelerated_loci.md),
 use the three commands above. Each accepts `--version`. The former
 `ko-variation loci` experiment was retired in 0.9.6. Historical runs can be

@@ -63,6 +63,73 @@ The table reports proportions on a 0–1 scale and `NA` for undefined metrics.
   establish asymptotic complexity, calibration under population structure,
   or performance on real cohorts.
 
+## PC40 and multilevel discovery
+
+Run from the development checkout with `psutil` installed. Use new output
+directories. Each completed panel has a JSON file, and `report.json` collects
+the panels when the command finishes.
+
+```bash
+python -m benchmarks.pc40 --out ../outputs/pc40_binary --noise 32 128 --retain .1 .01
+python -m benchmarks.pc40 --out ../outputs/pc40_lineage --retain .1 .01 --lineage
+```
+
+The benchmark compares exhaustive discovery, bounded search, hierarchy
+alone and the same hierarchy with PC40 at each requested retention fraction.
+Each arm starts in a fresh subprocess with one worker, dense null models,
+dense effect fits and default statistical thresholds. The order rotates by
+panel. Wall time includes startup, I/O and all Tool 2 stages. Screen time
+is part of search time. Peak RSS sums process-tree samples every 20 ms.
+It can count shared memory twice and miss short peaks.
+
+Each seed supplies 192 tips in 48 four-tip clades. Four blocks of 36, 8, 8
+and 8 related binary patterns each have one associated target. Two targets
+have positive and two have negative associations. Block members differ from
+the anchor at up to eight positions. Within-block pairs cannot supply the
+required 20 observations in both discordant cells. The largest block exceeds
+the hierarchy leaf size, so the comparison exercises multilevel refinement.
+All synthetic gaps exceed the distal cutoff.
+
+By default, the anchor is a random pattern and the target differs at 52,
+56, 64 or 66 positions before any sign reversal. With `--lineage`, both
+derive independently from a shared clade-level pattern with half as many
+flips each. Each background pattern then has its own clade-level pattern
+and 30 flips. This stresses the screen when signal aligns with tree PCs.
+These are synthetic associations without a causal interpretation.
+
+`recovery` is the fraction of exhaustive hit IDs also found by each arm.
+The target is at least 99% on each panel. Empty reference sets have undefined
+recovery. `missed` and `extra` list disagreements. Compare `planted_hits`
+and `correct_sign` with all 60 planted pairs, including those excluded by
+the four-cell rule. Hits outside the planted set are recorded separately.
+For a given seed the two background sizes share signal pairs but have
+different testing denominators. Results from overlapping panels and group
+members are dependent. Neither high recovery on these small panels nor a
+large reduction in coarse comparisons establishes performance on a cohort.
+
+### Local synthetic comparison
+
+The commands above gave the following results on Windows using seeds
+712–714. Each entry gives recovered exhaustive hits across seeds and the
+median wall time per run. The widths share signals within each seed.
+
+| Search | Independent of tree, 96 | Independent of tree, 192 | Clade-associated, 96 |
+|---|---:|---:|---:|
+| Exhaustive | 144/144, 15.22 s | 128/128, 19.73 s | 167/167, 19.54 s |
+| Bounded | 144/144, 8.12 s | 128/128, 11.08 s | 167/167, 11.71 s |
+| Hierarchy alone | 144/144, 15.33 s | 128/128, 20.82 s | 167/167, 20.28 s |
+| Hierarchy with PC40, 10% | 144/144, 14.68 s | 128/128, 20.26 s | 82/167, 16.49 s |
+| Hierarchy with PC40, 1% | 144/144, 15.26 s | 128/128, 19.96 s | 0/167, 13.48 s |
+
+Each column had 180 planted pairs, of which 174, 174 and 168 respectively
+passed the cell rule. All reported pairs were planted and had the intended
+sign. On the lineage panels PC40 at 10% recovered 8/52, 22/55 and 52/60.
+For seed 712 a single representative ranked 196th among 780 group pairs.
+Only 78 survived, losing all 36 hits in that block. Fewer downstream effect
+fits explain part of the shorter runtime. Median search time alone was
+12.61 s without screening versus 12.09 s at 10% on the lineage panels.
+Keep PC40 optional. Bounded search met the recovery target on each panel.
+
 ## Binary call benchmark
 
 Run `python benchmarks/binary_calls.py --out ../binary_calls.json` with the

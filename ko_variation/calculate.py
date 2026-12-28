@@ -102,6 +102,8 @@ def scan(args, work, info, db, pool):
                                            bounds=complete_times["bounds_worker_seconds"]),
                 incomplete_eligible=eligible, incomplete_failed=db.execute("SELECT count(*) FROM failures").fetchone()[0],
                 complete_search=args.search, complete_unqueried=complete.get("unqueried_pairs", 0),
+                coarse_screen=complete.get("coarse_screen"),
+                hierarchy_metrics=complete.get("hierarchy_metrics", {}),
                 complete_decisions=complete.get("counts_by_final_decision", {}))
 
 
@@ -359,7 +361,12 @@ def main(argv=None):
                         "search and neighbour effects. Both use dense nulls.")
     p.add_argument("--search", choices=("exhaustive", "bounded", "hierarchy"),
                    help="Bounded uses hierarchical score bounds with full coverage. "
-                        "Hierarchy is the older heuristic screen for complete patterns and can miss associations.")
+                        "Hierarchy uses representative screening and can miss associations.")
+    p.add_argument("--coarse-screen", choices=("pc", "none"),
+                   help="Hierarchy only. Rank coarse pairs with up to 40 tree PCs (default pc), "
+                        "or visit all coarse pairs (none). Both retain representative gates.")
+    p.add_argument("--coarse-retain", type=float,
+                   help="Fraction of scorable coarse pairs retained by PC40 (default 0.10).")
     p.add_argument("--null-backend", choices=("dense", "tree"))
     p.add_argument("--effect-backend", choices=("dense", "tree", "neighbour"),
                    help="Neighbour uses audited approximate effects with full-fit fallback")
@@ -371,6 +378,11 @@ def main(argv=None):
         p.error("Use --mode alone or specify the individual search and backend options")
     production = args.mode == "production"
     args.search = args.search or ("bounded" if production else "exhaustive")
+    if args.coarse_screen is not None and args.search != "hierarchy":
+        p.error("--coarse-screen requires --search hierarchy")
+    if args.coarse_retain is not None:
+        if args.search != "hierarchy" or args.coarse_screen == "none" or not 0 < args.coarse_retain <= 1:
+            p.error("--coarse-retain requires hierarchy with PC screening and a fraction in (0, 1]")
     args.null_backend = args.null_backend or "dense"
     args.effect_backend = args.effect_backend or ("neighbour" if production else "dense")
     del args.mode  # Fingerprint the resolved settings, regardless of spelling.
@@ -390,6 +402,11 @@ def main(argv=None):
         p.error("At least four samples required")
     settings = {k: v for k, v in vars(args).items() if k not in
                 ("input", "tree", "out", "threads", "memory_gb", "resume", "distal_bp")}
+    # Earlier hierarchy runs implicitly used PC40 at 10%. Preserve their identities.
+    if args.coarse_screen in (None, "pc"):
+        del settings["coarse_screen"]
+    if args.coarse_retain in (None, .10):
+        del settings["coarse_retain"]
     if args.masked_calls:
         del settings["masked_calls"]  # Preserve the revision 1 contract.
     identity = dict(revision=1 if args.masked_calls else REVISIONS["calculation"], dataset=dataset_key(manifest),

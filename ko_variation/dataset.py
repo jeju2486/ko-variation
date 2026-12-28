@@ -13,9 +13,13 @@ from .discovery_store import atomic_json, digest
 SCHEMA = "kovar-loci-1"
 # Bump the corresponding revision when saved work can no longer be reused.
 REVISIONS = {"reconstruction": 1, "calculation": 2}
-# Original v0.9.7 LF and CRLF fingerprints of the three files changed here.
+# Original v0.9.7 LF and CRLF fingerprints of modules with compatible changes.
 # For unversioned checkpoints every other module still has to match exactly.
 LEGACY = {
+    "discovery_store": ("a7594a210eeccd8b5bb4b960e9ab872b4b1dbd6d8de1d135644472af62497d33",
+                        "9f5720380a86ef4263e1381ed160f8b0c098d6e0310579a137a86ff9ab067330"),
+    "locus_models": ("bfae9ed71d4b42eacf895ce1f3d3cdf60135690d836cf86667f6674db3d07565",
+                     "9ad9fa40cea2ea6235e4477f9f0f36ab5e76bd5cf5ba1e0bf01d2e2b9fa09b8d"),
     "dataset": ("2da90c8de8bf5f97c05f871ace6a8cfdff0de033648f7782a6ca8a2fdb4b2c79",
                 "124ebf0c180dc57ee4719f219620bde189aaf5d219153d7e82763d60caaaab9f"),
     "reconstruct": ("359bfdc3a1a70f5670953a2df34fcb45ea930696e521c311a1f665edbb57009d",

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import os
+import tempfile
+from unittest.mock import patch
 import unittest
 
 from ko_variation import __version__
@@ -14,6 +17,41 @@ class PackageMetadataTests(unittest.TestCase):
         for package in (root, root / "kovar_research"):
             metadata = (package / "pyproject.toml").read_text(encoding="utf8")
             self.assertEqual(re.search(r'^version = "([^"]+)"', metadata, re.M)[1], __version__)
+
+    def test_atomic_checkpoint_retry(self):
+        from ko_variation.discovery_store import atomic_json
+        busy = PermissionError("in use")
+        busy.winerror = 32
+        replace = os.replace
+        with tempfile.TemporaryDirectory() as tmp, patch("ko_variation.discovery_store.time.sleep"):
+            path = Path(tmp)/"progress.json"
+            atomic_json(path, 1)
+            with patch("ko_variation.discovery_store.os.replace", side_effect=busy) as attempt:
+                with self.assertRaises(PermissionError):
+                    atomic_json(path, 2)
+                self.assertEqual(attempt.call_count, 4)
+                self.assertEqual(path.read_text(), "1")
+
+            def transient(src, dst):
+                if retry.call_count == 1:
+                    raise busy
+                replace(src, dst)
+
+            with patch("ko_variation.discovery_store.os.replace", side_effect=transient) as retry:
+                atomic_json(path, 3)
+                self.assertEqual(path.read_text(), "3")
+
+    def test_discovery_store_resume(self):
+        from ko_variation.dataset import fingerprints
+        from ko_variation.null_identity import check_identity
+        current = dict(code={"discovery_store.py": fingerprints("discovery_store")["discovery_store"],
+                             "null_identity.py": "new"}, version="0.9.7", null_model_source_sha256="fit")
+        source = Path(__file__).resolve().parents[1]/"ko_variation"/"discovery_store.py"
+        previous = LEGACY["discovery_store"][int(b"\r\n" in source.read_bytes())]
+        old = dict(current, code={"discovery_store.py": previous, "null_identity.py": "old"})
+        self.assertTrue(check_identity(old, current))
+        with self.assertRaises(ValueError):
+            check_identity(dict(current, code={"discovery_store.py": "unknown"}), current)
 
     def test_resume_contract(self):
         current = dict(revision=1, dataset="calls", manifest="raw", tree="tree", settings={"alpha": .05},

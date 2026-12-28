@@ -103,7 +103,7 @@ _TILED_PREDECESSORS = {
         "cb18c09cb6d562bff467e5d928ad939d4230eb865bbe0f33d8ed64886e50e8d8",
     },
 }
-_TILED_SOURCE = "e6ea6c82755eac17b0b14e2ed63eb18a841cb4caf71f2ecc05d6a7d56b6eafd5"
+_TILED_SOURCE = "f037cdfd73ca85bf0755cb9d09c930dade991062d091f23cabafd854cb79479a"
 
 
 def _source_manifest_hash(code):
@@ -132,6 +132,15 @@ def _same_tiled_run(previous, expected):
                 code=current) == expected
 
 
+# Only the Windows checkpoint rename retry changed in these LF/CRLF builds.
+_STORE_RETRY = {
+    "a7594a210eeccd8b5bb4b960e9ab872b4b1dbd6d8de1d135644472af62497d33":
+        "7c10259d559fc3a143d30ffc5ddcee516d74c86e4ca3e46d68406d5b23ff4b54",
+    "9f5720380a86ef4263e1381ed160f8b0c098d6e0310579a137a86ff9ab067330":
+        "1c17dc21f77c3007d209ee7361cdc7cd681dfa60ee11f2440d7a043b4376278e",
+}
+
+
 def check_identity(previous, expected):
     """Return whether a compatible manifest needs rewriting."""
     if previous == expected:
@@ -140,6 +149,9 @@ def check_identity(previous, expected):
         metadata_only=dict(previous,version=expected.get('version'))
         code=dict(previous.get('code',{}))
         code['null_identity.py']=expected.get('code',{}).get('null_identity.py')
+        updated = _STORE_RETRY.get(code.get("discovery_store.py"))
+        if updated and updated == expected.get("code", {}).get("discovery_store.py"):
+            code["discovery_store.py"] = updated
         metadata_only['code']=code
         if metadata_only==expected:
             return True

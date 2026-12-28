@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 2 exposes the existing hierarchy's PC40 settings. Default hierarchy
+  retains 10% of scorable coarse pairs. Use --coarse-screen none to isolate
+  representative pruning. Default search remains exhaustive and the production
+  preset stays bounded. In the [matched synthetic runs](benchmarks/README.md#pc40-and-multilevel-discovery),
+  PC40 missed entire groups when signals tracked clades and failed the 99%
+  recovery target. Keep screening optional. Cohort runtime remains open.
+
 - Tool 2 revision 2 uses binary assigned detections and keeps uncertainty
   for distance and reporting. Reuse Tool 1 and start fresh Tool 2 output.
   Use --masked-calls for revision 1 resume. The [synthetic comparison](benchmarks/README.md#binary-call-benchmark)

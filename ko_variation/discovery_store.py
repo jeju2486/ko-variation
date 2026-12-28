@@ -15,6 +15,7 @@ import re
 import sqlite3
 import shutil
 import tempfile
+import time
 
 import numpy as np
 
@@ -37,6 +38,16 @@ def atomic_json(path, value):
         json.dump(value, stream, indent=2, allow_nan=False)
         stream.flush()
         os.fsync(stream.fileno())
+    # Windows readers can briefly prevent an atomic replacement. Never unlink
+    # the committed checkpoint, and propagate persistent access failures.
+    for delay in (.01, .05, .20):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
     os.replace(temporary, path)
 
 

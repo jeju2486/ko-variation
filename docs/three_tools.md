@@ -225,14 +225,16 @@ Keep the original environment for older unversioned checkpoints.
 
 Default MAF is 0.05 across all samples in binary mode. Loci with identical
 calls share a statistical pattern but retain separate coordinates and IDs.
-The number of retained patterns and hence the numerical cutoff may change. Each of the four joint cells needs at least 20 observations by default.
+The number of retained patterns and hence the numerical cutoff may change.
+Each of the four joint cells needs at least 20 observations by default.
 The Bonferroni family covers all unordered pairs of retained distinct patterns,
 including unqueried or ineligible pairs. Alpha defaults to 0.05.
 
 Default search is exhaustive. [`--search bounded`](accelerated_loci.md#bounded-search)
 uses a reusable hierarchy with eligibility and score bounds for both complete
-and incomplete patterns. The older `--search hierarchy` screens only complete
-patterns heuristically and can miss associations. Only legacy `--masked-calls` produces incomplete patterns. It uses callable
+and incomplete patterns. [`--search hierarchy`](#optional-pc40-screening)
+screens complete patterns heuristically and can miss associations.
+Only legacy `--masked-calls` produces incomplete patterns. It uses callable
 samples for MAF and checks incomplete pairs exhaustively under hierarchy.
 For incomplete pairs the covariance is restricted and renormalised
 to jointly callable samples.
@@ -268,6 +270,45 @@ previous fits with the dense and tree backends. Neighbour estimates are cached
 separately by cutoff. Distance export [resumes from verified gzip members](accelerated_loci.md#distance-restart). Other statistical
 settings or a new tree require a new calculation output. The reconstruction is
 reusable in either case. Do not use legacy checkpoints here.
+
+### Optional PC40 screening
+
+To measure how much screening saves, run these commands in separate directories
+on the same small dataset. Use exhaustive search as the recovery reference.
+
+```bash
+kovar-calculate --input reconstructed --tree rooted.nwk --out exhaustive --search exhaustive
+kovar-calculate --input reconstructed --tree rooted.nwk --out hierarchy \
+    --search hierarchy --coarse-screen none
+kovar-calculate --input reconstructed --tree rooted.nwk --out pc40 \
+    --search hierarchy --coarse-screen pc --coarse-retain 0.10
+```
+
+The last command spells out the existing hierarchy defaults. PC40 adjusts
+top-level representatives for up to 40 tree PCs and ranks between-group
+pairs by absolute residual correlation. The fraction applies to scorable
+group pairs. Undefined correlations and within-group searches are retained.
+Both hierarchy commands use multilevel representative gates and individual
+final tests. Either can miss significant member pairs. All commands use the
+same Bonferroni denominator for a given set of retained patterns.
+
+In a [synthetic stress test](../benchmarks/README.md#pc40-and-multilevel-discovery)
+where signals followed the tree, retaining 10% lost 44 of 52 exhaustive
+hits on one panel. The unscreened hierarchy recovered all 52 on that panel.
+For full coverage use exhaustive or bounded search.
+
+The screen operates after null model prefitting. Check both end-to-end time
+and recovery against exhaustive results before choosing a retention fraction.
+The [screening details](discovery.md#coarse-pc-screening-and-reuse) describe
+temporary disk use. New hierarchy summaries report `coarse_screen` (null when
+disabled), `hierarchy_metrics` and `complete_unqueried`. Screening time is
+included in search time on a fresh run. Resuming saved distance evidence
+preserves the original screen summary when available.
+
+Changing the screen or fraction requires a new output directory. An existing
+hierarchy calculation can resume with the implicit defaults or their explicit
+equivalents. `--mode production` continues to use bounded search and neighbour
+effects. Use individual search and backend options to customise a run.
 
 ## 3. Visualise
 

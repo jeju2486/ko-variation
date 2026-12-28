@@ -66,6 +66,10 @@ def scan_complete(args, work, family, count):
                "--screen-p", str(max(.001, args.alpha / family)),
                "--search", args.search, "--threads", str(args.threads),
                "--null-backend", args.null_backend, "--resume-if-present"]
+    if args.coarse_screen is not None:
+        options += ["--coarse-screen", args.coarse_screen]
+    if args.coarse_retain is not None:
+        options += ["--coarse-retain", str(args.coarse_retain)]
     if args.memory_gb:
         options += ["--memory-gb", str(args.memory_gb)]
     discover(options)
