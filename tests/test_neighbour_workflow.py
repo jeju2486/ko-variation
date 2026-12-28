@@ -309,6 +309,79 @@ class Neighbours(unittest.TestCase):
             if ok.any():
                 np.testing.assert_array_equal(masks, np.packbits(joint, axis=1))
 
+    def test_single_overlap_matches_four_cells(self):
+        rng = np.random.default_rng(418)
+        for n in (3, 4, 63, 64, 65, 80, 613):
+            X = rng.integers(2, size=(77, n), dtype=np.int8)
+            X[1] = 1-X[0]
+            if n == 80:
+                X[0] = np.repeat([0, 1], 40)
+                X[1] = np.tile(np.repeat([0, 1], 20), 2)
+            bits = np.stack([np.packbits(X == i, axis=1) for i in (0, 1)], axis=1)
+            counts = bounds.row_counts(bits[:, 1])
+            np.testing.assert_array_equal(counts, X.sum(axis=1))
+            ids = rng.permutation(len(X))
+            for minimum in (0, 1, 20, 21):
+                expected, _ = bounds.eligibility(bits, 0, ids, minimum)
+                actual = bounds.binary_eligibility(bits, counts, n, 0, ids, minimum)
+                np.testing.assert_array_equal(actual, expected)
+
+    def test_variance_rejection_matches_direct_scores(self):
+        from ko_variation.tree_null import TreeAlgebra
+        rng = np.random.default_rng(712)
+        n = 96
+        X = rng.integers(2, size=(200, n), dtype=np.int8)
+        y = X[0].copy()
+        X[1] = 1-y
+        X[2] = 0
+        groups = np.arange(n)//4
+        K = .5*(np.eye(n)+(groups[:, None] == groups))
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)/"tree"
+            names = [f"s{i}" for i in range(n)]
+            branches = ["("+",".join(s+":1" for s in names[j:j+4])+"):1" for j in range(0,n,4)]
+            tree.write_text("("+",".join(branches)+");")
+            algebra = TreeAlgebra.from_newick(tree, names, engine="python")
+        for engine in (None, algebra):
+            _, cache = glmm.fit_null_glmm(0, y, K, tree_algebra=engine)
+            if engine:
+                self.assertIs(cache["decomp"].tree, engine)
+            for tau in (0., .7, 5.):
+                cache["tau"] = tau
+                cache["Sinv_C"] = cache["decomp"].solve(cache["C"], tau) if engine is None else (
+                    engine.apply("solve", cache["weights"], tau, cache["C"]))
+                cache["M_inv"] = np.linalg.inv(cache["C"].T @ cache["Sinv_C"])
+                bound = bounds.VarianceBound(cache)
+                scores = glmm.score_predictor_block(X.T, cache, compute_spa_adjustment=False)
+                for alpha in (.05, 1e-12):
+                    rejected = bound.reject(X, chdtri(1, alpha))
+                    self.assertTrue(rejected.any())
+                    self.assertFalse(rejected[2])  # Singular predictors need ordinary status checks.
+                    for i in np.flatnonzero(rejected):
+                        self.assertEqual(scores[i].status, "OK")
+                        self.assertGreater(scores[i].p_score, alpha)
+                # A cutoff at or immediately above the exact statistic needs verification.
+                critical = scores[3].score_z**2
+                self.assertFalse(bound.reject(X[3:4], np.nextafter(critical, np.inf))[0])
+
+    def test_binary_bound_accounting(self):
+        rng = np.random.default_rng(409)
+        X = rng.integers(2, size=(170, 160), dtype=np.int8)
+        X[0] = X[-1]
+        X[0, :30] ^= 1
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.prepare_models(Path(tmp), X, np.arange(len(X)), 5)
+            _, stats, hits, errors = bounds.evaluate(m, (169, 169, 5, (1e-6, chdtri(1, 1e-6))))
+            self.assertFalse(errors)
+            self.assertEqual([row[0] for row in hits], [0])
+            self.assertEqual(stats["single_overlap_pairs"], 169)
+            self.assertEqual(stats["variance_checked"], stats["eligible"])
+            self.assertGreater(stats["variance_rejected"], 0)
+            self.assertEqual(stats["eligible"], sum(stats[k] for k in
+                             ("bounded_negative", "bounded_positive", "incremental", "direct")))
+            self.assertGreater(bounds.profile(stats)["search_worker_seconds"]["variance_bound"], 0)
+            del m
+
     def test_extended_arms(self):
         a = ("", tuple("ABCDE"), tuple("FGHIJ"))
         b = ("", tuple("ABCKL"), tuple("FGHMN"))

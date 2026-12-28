@@ -82,9 +82,32 @@ retained pattern pair. It uses no PC shortlist or random rejection.
    that radius. Skip a node when even its best possible smallest cell fails.
 4. When the cell bounds establish eligibility, try the score bounds below.
    Descend only when the node is unresolved. Check remaining leaves and
-   short mask runs in batches using packed 0/1 intersections. Missing entries
-   belong to neither set. Isolated patterns receive the same eligibility
-   checks and an individual score whenever bounds cannot settle the decision.
+   short runs in packed batches. When all retained patterns are complete,
+   each worker counts the ones per pattern once. Given counts a and b in
+   n samples, one packed intersection gives h shared ones. The four cells
+   are h, a−h, b−h and n−a−b+h. With any incomplete patterns the original
+   four intersections still distinguish zeros from missing entries.
+5. For complete data, check eligible predictors against a lower bound on
+   their score variance before the more expensive batch calculations. This
+   step can only reject a pair. Uncertain decisions continue through the
+   existing anchor, sparse update and direct scoring paths.
+
+For fitted working weights W and covariance K, the intercept-adjusted
+variance V is the minimum over c of
+`(x−c1)' (W⁻¹ + τK)⁻¹ (x−c1)`. If L bounds the largest eigenvalue of
+`√W K √W`, the inverse in this expression is at least `W/(1 + τL)`
+in quadratic form. For binary x, let s be the sum of weights over its
+ones and t the total weight. Minimising the simpler weighted sum gives
+`V ≥ s(1−s/t)/(1 + τL)`. Dense fits supply the weighted eigenvalues.
+For tree fits the largest row sum of KW bounds the same eigenvalue because
+KW is nonnegative and similar to the symmetric weighted matrix.
+
+The worker computes s and the ordinary score U together. It rejects only
+when U² lies strictly below the critical statistic times the lower bound,
+with outward numerical margins. Near-singular or ambiguous cases continue
+to the previous calculations. The full testing family and thresholds stay
+unchanged. No new checkpoint files are required. Removing rows from a
+batch can change which surviving hits receive an interval or an exact P.
 
 For a common response null and callable set, write U = x'r and V = x'Qx.
 Here Q is the precision after projecting out the intercept. Logistic working
@@ -108,6 +131,11 @@ removed by the margin rule. `nodes_checked` counts hierarchy nodes examined,
 `block_ineligible` counts pairs excluded by node cell bounds and
 `block_decided` counts pairs resolved by node score bounds. The last count
 is already included in `bounded_positive` and `bounded_negative`.
+`single_overlap_pairs` counts individual cell checks using one intersection.
+`variance_checked` counts eligible predictors reaching the variance check.
+`variance_rejected` is a subset of `bounded_negative`. Older completed
+responses contribute their original counters only. A counter may be absent
+if no job recorded it.
 `score_failures.tsv.gz` records failures for complete and partial comparisons.
 
 The `active_mask_summary` describes distinct masks after the frequency and
@@ -141,7 +169,8 @@ settings as in the previous revision.
   restored tasks. Parallel workers overlap, so never add this to wall time.
   In production, `eligibility` times the packed cell pass. `hierarchy`
   includes node cell checks and anchor scoring. `null` includes cached
-  lookups and fitting. `direct` and `sparse` time individual score kernels.
+  lookups and fitting. `variance_bound` times the per-batch variance check.
+  `direct` and `sparse` time individual score kernels.
   `leaves` covers leaf ordering, bounds and processing outside those kernels.
   `grouping` covers remaining work such as joint-mask setup. Reference mode
   exposes the complete engine's native timers plus incomplete comparisons.

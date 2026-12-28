@@ -16,6 +16,8 @@ REVISIONS = {"reconstruction": 1, "calculation": 2}
 # Original v0.9.7 LF and CRLF fingerprints of modules with compatible changes.
 # For unversioned checkpoints every other module still has to match exactly.
 LEGACY = {
+    "bounded_loci": ("7e97414d6483a9cf2df5c1e55579982b7a5750b8ba1177582bda9732cc16ead8",
+                     "3703c1e16dd163cfb7de807443bf7f4e818e4ab862e64012184b131a3f6ceecc"),
     "discovery_store": ("a7594a210eeccd8b5bb4b960e9ab872b4b1dbd6d8de1d135644472af62497d33",
                         "9f5720380a86ef4263e1381ed160f8b0c098d6e0310579a137a86ff9ab067330"),
     "locus_models": ("bfae9ed71d4b42eacf895ce1f3d3cdf60135690d836cf86667f6674db3d07565",

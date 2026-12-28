@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Bounded search on complete calls now derives four cells from a single
+  overlap and uses a [variance lower bound](docs/accelerated_loci.md#bounded-search)
+  to reject non-significant predictors. Mixed masks keep the previous path.
+  Resume compatible revision 2 checkpoints. Old counters remain unchanged.
+  Synthetic worker checks matched 91 direct hits. The 500k-pattern timing
+  sampled 16 responses with no hits. Full cohort runtime remains unmeasured.
+
 - Tool 2 exposes the existing hierarchy's PC40 settings. Default hierarchy
   retains 10% of scorable coarse pairs. Use --coarse-screen none to isolate
   representative pruning. Default search remains exhaustive and the production

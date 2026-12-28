@@ -91,6 +91,25 @@ def build_tree(work, packed, order):
                 median_patterns_per_mask=float(np.median(sizes)) if len(sizes) else None)
 
 
+def row_counts(packed):
+    """Count set bits in byte-aligned rows, including partial final words."""
+    if not hasattr(np, "bitwise_count"):
+        return POPCOUNT[packed].sum(axis=1, dtype=np.int64)
+    end = packed.shape[1] // 8 * 8
+    counts = np.bitwise_count(packed[:, :end].view("u8")).sum(axis=1, dtype=np.int64)
+    if end < packed.shape[1]:
+        counts += np.bitwise_count(packed[:, end:]).sum(axis=1, dtype=np.int64)
+    return counts
+
+
+def binary_eligibility(bits, counts, n, response, ids, minimum):
+    """One intersection gives all four cells when every sample is observed."""
+    a, b = counts[ids], counts[response]
+    both = row_counts(bits[ids, 1] & bits[response, 1])
+    return ((both >= minimum) & (a-both >= minimum) & (b-both >= minimum)
+            & (n-a-b+both >= minimum) & (n >= 4))
+
+
 def eligibility(bits, response, ids, minimum):
     """Intersection counts in packed 0 / 1 sets. Missing belongs to neither set."""
     x, y = bits[ids], bits[response]
@@ -104,6 +123,33 @@ def eligibility(bits, response, ids, minimum):
     if minimum == 0:
         passing &= popcount(masks).sum(1) >= 4
     return passing, masks
+
+
+class VarianceBound:
+    """Conservative rejection for binary predictors and an intercept-only null."""
+
+    def __init__(self, cache):
+        weights = cache["weights"]
+        self.moments = np.column_stack((cache["y"]-cache["mu"], weights))
+        self.total = weights.sum()
+        decomp = cache["decomp"]
+        if hasattr(decomp, "tree"):
+            # KW is nonnegative and similar to sqrt(W) K sqrt(W). Its largest
+            # row sum bounds the spectral radius, using just one tree product.
+            largest = decomp.tree.apply("multiply", weights[:, None]).max()
+        else:
+            largest = decomp.eigenvalues.max()
+        self.inflation = 1. + cache["tau"] * (largest + 1e-9*max(1., largest))
+
+    def reject(self, block, cutoff):
+        # Minimise (x-c)' W (x-c) over intercepts c. Dividing by inflation
+        # gives a lower bound on the corresponding mixed-model minimum V.
+        u, present = (block @ self.moments).T
+        lower = present * (1. - present/self.total) / self.inflation
+        lower -= 1e-7 * np.maximum(1., np.abs(lower))
+        upper = (np.abs(u) + 1e-7*np.maximum(1., np.abs(u)))**2
+        return ((lower > 1e-6) & np.isfinite(lower) & np.isfinite(upper)
+                & (upper < (cutoff - 1e-7*max(1., cutoff))*lower))
 
 
 def interval(u, v, radius):
@@ -266,6 +312,7 @@ def evaluate(models, job):
     before = models.null.cache_info()
     roots, eligible = defaultdict(list), defaultdict(list)
     bits = models.binary
+    counts = models.presence_counts
     observed = bits[v, 0] | bits[v, 1]
     for root in models.roots:
         start, end = models.nodes[root][:2]
@@ -281,9 +328,14 @@ def evaluate(models, job):
     tick = clock()
     for start in range(0, len(small), 4096):
         ids = small[start:start+4096]
-        ok, masks = eligibility(bits, v, ids, minimum)
-        for i in np.flatnonzero(ok):
-            eligible[masks[i].tobytes()].append(ids[i])
+        if counts is not None:
+            ok = binary_eligibility(bits, counts, len(models.depth), v, ids, minimum)
+            if ok.any():
+                eligible[observed.tobytes()].extend(ids[ok])
+        else:
+            ok, masks = eligibility(bits, v, ids, minimum)
+            for i in np.flatnonzero(ok):
+                eligible[masks[i].tobytes()].append(ids[i])
     stats["eligibility_ns"] += clock()-tick
     checked = len(small)
     joint_masks = roots.keys() | eligible.keys()
@@ -303,7 +355,10 @@ def evaluate(models, job):
             checked += len(leaves)
             for start in range(0, len(leaves), 4096):
                 block = leaves[start:start+4096]
-                ok, _ = eligibility(bits, v, block, minimum)
+                if counts is not None:
+                    ok = binary_eligibility(bits, counts, len(models.depth), v, block, minimum)
+                else:
+                    ok, _ = eligibility(bits, v, block, minimum)
                 ids.extend(block[ok])
             stats["eligibility_ns"] += clock()-tick
         if not ids:
@@ -321,16 +376,33 @@ def evaluate(models, job):
         tick = clock()
         ids = np.asarray(ids)
         ids = ids[np.argsort(models.rank[ids])]
+        bound = VarianceBound(cache) if counts is not None else None
         for start in range(0, len(ids), 128):
             batch = ids[start:start+128]
-            block = models.calls[models.reps[batch]][:, mask]
+            block = models.calls[models.reps[batch]]
+            if bound is None:
+                block = block[:, mask]
+            else:
+                begin = clock()
+                rejected = bound.reject(block, critical[1])
+                removed = int(rejected.sum())
+                stats["variance_checked"] += len(batch)
+                stats["variance_rejected"] += removed
+                stats["bounded_negative"] += removed
+                stats["variance_bound_ns"] += clock()-begin
+                if removed == len(batch):
+                    continue
+                if removed:
+                    block, batch = block[~rejected], batch[~rejected]
             for u, p, lo, hi, error in classify(block, batch, cache, critical, stats):
                 if error:
                     errors.append((u, v, error))
                 else:
                     hits.append((u, v, p, lo, hi))
         stats["leaves_ns"] += clock()-tick
-    stats["leaves_ns"] -= stats["direct_ns"] + stats["sparse_ns"]
+    stats["leaves_ns"] -= stats["direct_ns"] + stats["sparse_ns"] + stats["variance_bound_ns"]
+    if counts is not None:
+        stats["single_overlap_pairs"] = checked
     stats["grouping_ns"] = clock()-started-sum(t for k,t in stats.items() if k.endswith("_ns"))
     stats["visited"] = checked + stats["block_ineligible"] + stats["block_decided"]
     after = models.null.cache_info()
@@ -395,7 +467,7 @@ def scan(db, pool, args, work, count, threshold):
 def profile(total):
     """Summarise committed response jobs, including those recovered on resume."""
     seconds = {key: total[key+"_ns"]/1e9 for key in
-               ("null", "eligibility", "hierarchy", "leaves", "direct", "sparse", "grouping")}
+               ("null", "eligibility", "hierarchy", "variance_bound", "leaves", "direct", "sparse", "grouping")}
     rows, batches = total["hamming_rows"], total["hamming_batches"]
     hamming = dict(rows=rows, batches=batches, union_limit=MAX_UNION,
                    mean_individual=total["hamming_sum"]/rows if rows else None,

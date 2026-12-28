@@ -99,8 +99,16 @@ class Models:
         reps = self.reps = np.load(work / "representatives.npy")
         self.complete = np.load(work / "complete.npy")
         if (work/"active.npy").exists():
+            from .bounded_loci import row_counts
             self.rank = np.argsort(np.load(work/"sorted_patterns.npy"))
             self.binary = np.load(work/"binary.npy", mmap_mode="r")
+            self.presence_counts = None
+            if self.complete.all():
+                # Derive once per worker from both new and existing checkpoints.
+                self.presence_counts = np.empty(len(reps), dtype=np.int64)
+                for start in range(0, len(reps), 4096):
+                    section = slice(start, start+4096)
+                    self.presence_counts[section] = row_counts(self.binary[section, 1])
             self.nodes = np.load(work/"nodes.npy").tolist()
             self.members = np.load(work/"members.npy", mmap_mode="r")
             self.roots = np.load(work/"roots.npy").tolist()
