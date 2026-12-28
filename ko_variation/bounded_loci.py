@@ -15,6 +15,7 @@ from .locus_index import POPCOUNT, pattern_order
 
 LEAF = 32
 MAX_UNION = 32
+REFINEMENT_RANKS = (8, 32, 128)
 
 
 def prepare(folder, work, indexed=True, minimum=0, *, binary=False):
@@ -162,7 +163,51 @@ def interval(u, v, radius):
     return (max(0., abs(u)-radius)/(root+pad))**2, ((abs(u)+radius)/(root-pad))**2
 
 
-def classify(X, ids, cache, critical, stats):
+def refine_negative(X, cache, cutoff, stats):
+    """Skip a dense batch only if every score is safely below the cutoff.
+
+    Keep the original exact batch shape for any potential hit or failure.
+    This also preserves rounding of the reported exact p-values.
+    """
+    decomp = cache["decomp"]
+    tau = cache["tau"]
+    if (len(X) < 8 or X.shape[1] < 256 or tau <= 0 or hasattr(decomp, "tree")):
+        return False
+    stats["refinement_checked"] += len(X)
+    # Same intercept projection as score_predictor_block. Dense eigh returns
+    # ascending eigenvalues, so consume the largest (smallest inverse) first.
+    coef = cache["M_inv"] @ (cache["Sinv_C"].T @ X.T)
+    A = (X - (cache["C"] @ coef).T) * decomp.sqrt_w
+    remaining = np.sum(A*A, axis=1)
+    margin = 1e-7 * np.maximum(1., remaining)
+    u = np.abs(X @ (cache["y"] - cache["mu"]))
+    upper = (u + 1e-7*np.maximum(1., u))**2
+    target = cutoff - 1e-7*max(1., cutoff)
+    d = 1. / (1. + tau*decomp.eigenvalues)
+    captured = np.zeros(len(X))
+    ids = np.arange(len(X))
+    end = len(d)
+    for rank in REFINEMENT_RANKS:
+        start = len(d) - rank
+        stats[f"refinement_rank_{rank}"] += len(ids)
+        rows = A if len(ids) == len(X) else A[ids]
+        z = rows @ decomp.eigenvectors[:, start:end]
+        squared = z*z
+        captured[ids] += squared @ d[start:end]
+        remaining[ids] -= squared.sum(axis=1)
+        # Orthogonality leaves exactly the unprojected squared norm. Weight
+        # it by the smallest remaining inverse weight to underestimate V.
+        lower = captured[ids] + remaining[ids]*d[:start].min() - margin[ids]
+        reject = ((remaining[ids] >= -margin[ids]) & np.isfinite(lower) &
+                  (lower > 1e-6) & (upper[ids] < target*lower))
+        ids = ids[~reject]
+        if not len(ids):
+            return True
+        end = start
+    return False
+
+
+def classify(X, ids, cache, critical, stats, *, refine=False):
     """Yield (id, p, p_low, p_high, failure). Input has one common sample mask."""
     def ordinary(block, names):
         stats["direct"] += len(names)
@@ -213,10 +258,18 @@ def classify(X, ids, cache, critical, stats):
     stats["hamming_sum"] += int(distances.sum())
     stats["hamming_union_sum"] += union
     if union > MAX_UNION:
-        stats["direct_wide"] += len(ids)
         stats["wide_batches"] += 1
         stats["wide_rows_le_8"] += int(np.count_nonzero(distances <= 8))
         stats["wide_batches_radius_le_8"] += int(radius <= 8)
+        if refine:
+            started = clock()
+            rejected = refine_negative(X, cache, cutoff, stats)
+            stats["variance_bound_ns"] += clock()-started
+            if rejected:
+                stats["refinement_rejected"] += len(ids)
+                stats["bounded_negative"] += len(ids)
+                return
+        stats["direct_wide"] += len(ids)
         yield from ordinary(X, ids)
         return
     started = clock()
@@ -394,7 +447,8 @@ def evaluate(models, job):
                     continue
                 if removed:
                     block, batch = block[~rejected], batch[~rejected]
-            for u, p, lo, hi, error in classify(block, batch, cache, critical, stats):
+            for u, p, lo, hi, error in classify(block, batch, cache, critical, stats,
+                                               refine=bound is not None):
                 if error:
                     errors.append((u, v, error))
                 else:
@@ -472,7 +526,8 @@ def profile(total):
     hamming = dict(rows=rows, batches=batches, union_limit=MAX_UNION,
                    mean_individual=total["hamming_sum"]/rows if rows else None,
                    mean_union=total["hamming_union_sum"]/batches if batches else None,
-                   wide_batches=total["wide_batches"], wide_rows=total["direct_wide"],
+                   wide_batches=total["wide_batches"],
+                   wide_rows=total["direct_wide"] + total["refinement_rejected"],
                    wide_rows_le_8=total["wide_rows_le_8"],
                    wide_batches_radius_le_8=total["wide_batches_radius_le_8"])
     counts = {k:v for k,v in total.items() if not k.endswith("_ns") and not k.startswith(("hamming_", "wide_"))}

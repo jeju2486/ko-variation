@@ -90,7 +90,10 @@ retained pattern pair. It uses no PC shortlist or random rejection.
 5. For complete data, check eligible predictors against a lower bound on
    their score variance before the more expensive batch calculations. This
    step can only reject a pair. Uncertain decisions continue through the
-   existing anchor, sparse update and direct scoring paths.
+   existing anchor and sparse update paths.
+6. Before directly scoring a wide batch, try progressive variance bounds
+   for complete data with a dense fit, positive τ, at least 256 samples and
+   at least eight remaining predictors. Small batches use direct scoring.
 
 For fitted working weights W and covariance K, the intercept-adjusted
 variance V is the minimum over c of
@@ -120,8 +123,18 @@ is required. A bound wholly above or below the guarded cutoff can settle
 the group. Bounded positives have a P-value interval and empty `p_exact`.
 
 Nearby unresolved predictors share sparse updates on changed indices.
-Wide groups and numerically ambiguous scores use ordinary scoring. The index
-stores up to O(P log P) IDs for P patterns. Weak clustering or many different
+For a wide group, progressive refinement uses the same intercept projection
+as the ordinary score. Let A be the projected predictor scaled by √W,
+z its coordinates in the weighted eigenbasis and dᵢ = 1/(1 + τλᵢ).
+The variance is the sum of dᵢzᵢ². After processing the largest 8, 32 and
+128 eigenvalues in turn, bound the remaining contribution from below by
+the smallest remaining dᵢ times (‖A‖² minus the sum of processed zᵢ²).
+Only unresolved rows need additional coordinates. The critical value stays
+fixed. Skip direct scoring only if every row is safely negative. Otherwise
+score the original batch intact, preserving the calculation of exact P
+values and failure statuses. This step leaves anchor decisions unchanged.
+
+The index stores up to O(P log P) IDs for P patterns. Weak clustering or many different
 masks can still require quadratic pair work. The coordinator commits each
 response with its hits and failures in a single transaction.
 
@@ -133,7 +146,11 @@ removed by the margin rule. `nodes_checked` counts hierarchy nodes examined,
 is already included in `bounded_positive` and `bounded_negative`.
 `single_overlap_pairs` counts individual cell checks using one intersection.
 `variance_checked` counts eligible predictors reaching the variance check.
-`variance_rejected` is a subset of `bounded_negative`. Older completed
+`variance_rejected` counts initial rejections. `refinement_rank_8`,
+`refinement_rank_32` and `refinement_rank_128` count rows entering each
+refinement stage. `refinement_checked` counts rows entering the first stage.
+`refinement_rejected` counts rows in batches skipped entirely. Both rejection
+counts are disjoint subsets of `bounded_negative`. Older completed
 responses contribute their original counters only. A counter may be absent
 if no job recorded it.
 `score_failures.tsv.gz` records failures for complete and partial comparisons.
@@ -169,7 +186,7 @@ settings as in the previous revision.
   restored tasks. Parallel workers overlap, so never add this to wall time.
   In production, `eligibility` times the packed cell pass. `hierarchy`
   includes node cell checks and anchor scoring. `null` includes cached
-  lookups and fitting. `variance_bound` times the per-batch variance check.
+  lookups and fitting. `variance_bound` times both initial and progressive checks.
   `direct` and `sparse` time individual score kernels.
   `leaves` covers leaf ordering, bounds and processing outside those kernels.
   `grouping` covers remaining work such as joint-mask setup. Reference mode
@@ -178,8 +195,8 @@ settings as in the previous revision.
 * In bounded mode, `hamming` covers unresolved batches reaching the sparse
   decision. `mean_individual` averages changes from an anchor per row.
   `mean_union` averages distinct changed positions per batch. `wide_rows_le_8`
-  counts individually close rows sent to direct scoring because the batch
-  union exceeded 32 positions. Eight is a diagnostic label only. Empty means
+  counts individually close rows in batches whose union exceeded 32 positions,
+  including batches resolved by refinement. Eight is a diagnostic label only. Empty means
   are null. The direct reasons in `search_counts` are `direct_small`,
   `direct_projection_failure`, `direct_wide` and `direct_recheck`.
   Absent counters are zero. Bounds and sparse updates preserve the score rule.

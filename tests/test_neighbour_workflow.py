@@ -364,6 +364,43 @@ class Neighbours(unittest.TestCase):
                 critical = scores[3].score_z**2
                 self.assertFalse(bound.reject(X[3:4], np.nextafter(critical, np.inf))[0])
 
+    def test_progressive_refinement_preserves_exact_batches(self):
+        rng = np.random.default_rng(712)
+        n = 320
+        group = np.arange(n) // 20
+        K = .9*(group[:, None] == group) + .1*np.eye(n)
+        y = (group % 2) ^ (rng.random(n) < .15)
+        fit, cache = glmm.fit_null_glmm(0, y, K)
+        self.assertTrue(fit.converged)
+        self.assertGreater(cache["tau"], 0.)
+        X = rng.integers(2, size=(128, n), dtype=np.int8)
+        critical = (1e-12, chdtri(1, 1e-12))
+        ids = np.arange(len(X))
+
+        def check(block, skip):
+            stats = Counter()
+            exact = list(bounds.classify(block, ids, cache, critical, Counter()))
+            actual = list(bounds.classify(block, ids, cache, critical, stats, refine=True))
+            self.assertEqual(actual, exact)
+            self.assertEqual(stats["direct"], 0 if skip else len(block))
+            self.assertEqual(stats["refinement_rejected"], len(block) if skip else 0)
+            self.assertEqual(bounds.profile(stats)["hamming"]["wide_rows"], len(block))
+            return actual
+
+        self.assertFalse(check(X, True))
+        scores = glmm.score_predictor_block(X.T, cache, compute_spa_adjustment=False)
+        self.assertTrue(all(s.status == "OK" and s.p_score > critical[0] for s in scores))
+        edge = max(s.score_z**2 for s in scores)
+        stats = Counter()
+        self.assertFalse(bounds.refine_negative(X, cache, np.nextafter(edge, np.inf), stats))
+        self.assertGreater(stats["refinement_rank_128"], 0)
+        X[0] = y
+        self.assertEqual(check(X, False)[0][0], 0)
+        X[0] = 0
+        self.assertEqual(check(X, False)[0][-1], "MONOMORPHIC_PREDICTOR")
+        self.assertFalse(bounds.refine_negative(X[:7], cache, critical[1], Counter()))
+        self.assertFalse(bounds.refine_negative(X, dict(cache, tau=0.), critical[1], Counter()))
+
     def test_binary_bound_accounting(self):
         rng = np.random.default_rng(409)
         X = rng.integers(2, size=(170, 160), dtype=np.int8)

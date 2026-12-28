@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Complete dense bounded search now tightens variance bounds at ranks 8,
+  32 and 128 before wide direct scoring. Only fully negative batches skip
+  scoring. The [synthetic comparison](benchmarks/README.md#progressive-variance-refinement)
+  matched 35/35 exhaustive hits and reduced worker time by 18.6% across
+  six selected responses. Production savings remain unmeasured. Revision 2
+  checkpoints from 99366b2 resumed with matching exports.
+
 - Bounded search on complete calls now derives four cells from a single
   overlap and uses a [variance lower bound](docs/accelerated_loci.md#bounded-search)
   to reject non-significant predictors. Mixed masks keep the previous path.

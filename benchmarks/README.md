@@ -8,6 +8,52 @@ outside the checkout, retaining identities, sample selections, checkpoints,
 comparison tables and figure source data. Numerical and candidate universes must
 match before comparing recovery percentages.
 
+## Progressive variance refinement
+
+Use the development checkout with a trusted copy of the earlier worker.
+The benchmark imports that Python file and uses the same installed libraries
+and supporting modules for both workers.
+
+```bash
+git show 99366b2:ko_variation/bounded_loci.py > ../bounded_99366b2.py
+python -m benchmarks.progressive --baseline ../bounded_99366b2.py --out ../progressive.json
+```
+
+Each panel tests one response against 32,768 predictors in 768 samples.
+Eight predictors copy the response with independent flips at rates from
+0.15 to 0.85. The rest are independent binary draws. A block covariance
+has diagonal 1 and within-group correlation 0.9. Responses follow balanced
+group labels with the indicated flip probabilities. The last setting gives
+an independent response. All runs use the 20-count rule and 0.05 divided by
+the number of unordered pairs among 257,000 patterns.
+
+The following single-worker measurements used Python 3.11.5, NumPy 2.4.6
+and SciPy 1.17.1 on Windows with one BLAS thread. Each row sums both seeds
+(712 and 713), averaging two runs per seed in opposite orders. Times include
+model setup, fresh null fitting and search. Input generation, indexing,
+checkpoint I/O, distance and effects are excluded.
+
+| Groups, flip rate | Direct before | Direct after | Before (s) | After (s) | Exhaustive hits matched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2, 0.15 | 34,569 | 676 | 5.205 | 3.722 | 10/10 |
+| 16, 0.20 | 6,864 | 370 | 3.814 | 3.273 | 12/12 |
+| 16, 0.50 | 15 | 15 | 2.052 | 2.011 | 13/13 |
+
+All 196,608 tested pairs were eligible. Both versions matched all 35
+exhaustive hits, all among the 48 planted pairs. Baseline and updated hit
+records, including P values, matched exactly. Of 41,240 predictors entering
+rank 8, 4,273 reached rank 32 and 22 reached rank 128. Whole-batch rejection
+avoided 40,387 direct scores. The independent controls never entered
+refinement, so their small timing difference reflects run variation.
+The 18.6% aggregate time reduction depends on this mix of selected responses.
+It does not establish a production speedup.
+
+In a separate full Tool 2 check, 116 patterns across 320 samples took
+17.50 s before and 15.92 s after in one fresh run each. Resuming 35
+responses committed by 99366b2 preserved their records and completed all
+115 response jobs. The decompressed pattern, distance, association, effect
+and failure tables matched both fresh runs byte for byte.
+
 ## Synthetic publication benchmark
 
 From the development checkout with KOVAR installed, add the benchmark-only
