@@ -386,13 +386,48 @@ class Neighbours(unittest.TestCase):
             self.assertEqual(read(out/"associations.tsv.gz"), [])
             self.assertFalse((out/"checkpoints/complete.fa").exists())
 
+    def test_binary_patterns_keep_locus_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            X = synthetic()
+            X[1] = X[0]
+            X[1, -1] = -1
+            with patch(__name__ + ".synthetic", return_value=X):
+                folder = example(root)
+            out = root/"binary"
+            cmd = ["--tree", str(root/"tree"), "--input", str(folder), "--out", str(out),
+                   "--mode", "production", "--distal-bp", "0"]
+            calculate.main(cmd)
+            work = out/"checkpoints"
+            calls = np.load(work/"calls.npy")
+            np.testing.assert_array_equal(calls, X == 1)
+            patterns = np.load(work/"patterns.npy")
+            self.assertEqual(patterns[0], patterns[1])
+            stats = json.loads((out/"calculation_summary.json").read_text())
+            self.assertEqual(stats["bonferroni_tests"], 91)
+            self.assertEqual(stats["active_mask_summary"]["distinct_masks"], 1)
+            self.assertEqual(stats["missing_calls"], 0)
+            pairs = {int(r["predictor_locus"]): r for r in read(out/"associations.tsv.gz")}
+            self.assertEqual(pairs[0]["missing_call_samples"], "0")
+            self.assertEqual(pairs[1]["missing_call_samples"], "1")
+            self.assertNotEqual(pairs[0]["min_gap_bp"], pairs[1]["min_gap_bp"])
+            u, v = np.array([0, 1]), np.array([14, 14])
+            args = (np.load(folder/"lengths.npy"), np.load(folder/"circles.npy"),
+                    np.zeros(X.shape[1], dtype=bool))
+            self.assertEqual(list(calculate.legacy_query(folder, work, calls, *args)(u, v)),
+                             list(locus_index.indexed_gaps(folder, X.shape, *args)(u, v)))
+            with self.assertRaisesRegex(ValueError, "Incompatible calculation"):
+                calculate.main(cmd+["--resume", "--masked-calls"])
+            calculate.main(cmd+["--resume"])
+            self.assertEqual(json.loads((out/"calculation_summary.json").read_text())["new_fits"], 0)
+
     def test_bounded_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = example(root)
             fast, ref = root/"fast", root/"ref"
             base = ["--tree", str(root/"tree"), "--input", str(folder), "--distal-bp","0",
-                    "--min-cell-count","5"]
+                    "--min-cell-count","5","--masked-calls"]
             calculate.main(base+["--out",str(ref)])
             cmd = base+["--out",str(fast),"--search","bounded","--effect-backend","neighbour","--threads","2"]
             run_jobs = bounds.bounded_map

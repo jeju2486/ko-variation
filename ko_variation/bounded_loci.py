@@ -17,13 +17,19 @@ LEAF = 32
 MAX_UNION = 32
 
 
-def prepare(folder, work, indexed=True, minimum=0):
+def prepare(folder, work, indexed=True, minimum=0, *, binary=False):
     ids = np.load(work/"patterns.npy")
     calls = np.load(work/"calls.npy", mmap_mode="r")
-    loci = np.load(folder/"similar_loci.npy") if indexed else pattern_order(folder, calls.shape)
-    order = ids[loci]
-    order = order[order >= 0]
     reps = np.load(work/"representatives.npy")
+    if binary:
+        # Tool 1 sorts by mask first and can retain multiple copies of a binary row.
+        width = (calls.shape[1]+7)//8
+        bits = np.memmap(folder/"presence.bin", "u1", "r", shape=(len(ids), width))
+        order = bits[reps].view(f"V{width}").ravel().argsort(kind="stable")
+    else:
+        loci = np.load(folder/"similar_loci.npy") if indexed else pattern_order(folder, calls.shape)
+        order = ids[loci]
+        order = order[order >= 0]
     if not np.array_equal(np.sort(order), np.arange(len(reps))):
         raise ValueError("Similarity index does not cover all retained patterns")
     # Effect estimation needs the full order, including IDs excluded from traversal.

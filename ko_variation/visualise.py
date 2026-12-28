@@ -33,7 +33,7 @@ def records(path):
         yield from csv.DictReader(stream, delimiter="\t")
 
 
-def inspection(args, pairs, info):
+def inspection(args, pairs, info, binary=False):
     """Attach only loci in this view. Never show a truncated family total."""
     if not pairs:
         return None
@@ -59,6 +59,8 @@ def inspection(args, pairs, info):
         n = len(info["samples"])
         present, missing = [np.memmap(args.input/k, mode="r", dtype="u1",
                                       shape=(info["loci"], (n+7)//8)) for k in names]
+        if binary:
+            missing = np.broadcast_to(np.uint8(0), present.shape)
         valid = np.packbits(np.ones(n, dtype=bool))
         seen = {}
         for i, entry in loci.items():
@@ -176,7 +178,7 @@ def render(args, n, summary, annotations):
                ((i, a.start, a.stop, b.start, b.stop, int(occupied[i]))
                 for i,(a,b) in enumerate(find_objects(components), 1)))
 
-    data = inspection(args, pairs, read_json(args.input/"manifest.json")) if pairs else None
+    data = inspection(args, pairs, read_json(args.input/"manifest.json"), summary.get("call_policy") == "binary") if pairs else None
     meta = dict(details=bool(data), detail_limit=args.detail_limit, regions=int(regions), rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
                 distal_bp=summary["distal_bp"], dataset=summary["dataset"],
                 associations=summary["associations_digest"])

@@ -210,16 +210,31 @@ is still checked by reconstruction on resume. Tool 3 can display a matrix
 without the optional locus annotation table.
 
 Use a rooted Newick tree with branch lengths for every sample. The statistical
-engine requires at least four samples. Default MAF is 0.05 among callable
-samples. Each of the four joint cells needs at least 20 observations by default.
+engine requires at least four samples. New calculations use the assigned
+presence bits from Tool 1. A one means a detection assigned to this locus,
+including a Tool 1 consensus assignment. A zero means no assigned detection.
+Unresolved observations and reviewed conflicts therefore contribute zeros.
+Inspect the original calls, occurrence catalogue, conflict table and
+`missing.bin` for uncertainty. A zero cannot establish biological absence.
+Distance coverage, including `missing_call_samples`, still uses that evidence.
+
+Start a fresh Tool 2 directory for binary calculations. To continue a
+revision 1 calculation, add `--masked-calls --resume` to its original command.
+Keep the original environment for older unversioned checkpoints.
+`calculation_summary.json` records the call policy. Tool 1 needs no rerun.
+
+Default MAF is 0.05 across all samples in binary mode. Loci with identical
+calls share a statistical pattern but retain separate coordinates and IDs.
+The number of retained patterns and hence the numerical cutoff may change. Each of the four joint cells needs at least 20 observations by default.
 The Bonferroni family covers all unordered pairs of retained distinct patterns,
 including unqueried or ineligible pairs. Alpha defaults to 0.05.
 
 Default search is exhaustive. [`--search bounded`](accelerated_loci.md#bounded-search)
 uses a reusable hierarchy with eligibility and score bounds for both complete
 and incomplete patterns. The older `--search hierarchy` screens only complete
-patterns heuristically and can miss associations. It checks incomplete pairs
-exhaustively. For incomplete pairs the covariance is restricted and renormalised
+patterns heuristically and can miss associations. Only legacy `--masked-calls` produces incomplete patterns. It uses callable
+samples for MAF and checks incomplete pairs exhaustively under hierarchy.
+For incomplete pairs the covariance is restricted and renormalised
 to jointly callable samples.
 Missingness linked to genotype or lineage may bias results. Both backends
 default to dense. `--null-backend tree` and `--effect-backend tree` enable the
@@ -273,8 +288,8 @@ IDs and family labels. Coverage fields describe the largest absolute effect.
 Click a bin to filter the family and unitig tables. Mirrored cells count once
 per locus pair in the tables. Families group unordered pairs by annotation,
 keeping unnamed loci separate. Distinct pattern pairs use the calculation's
-`patterns.tsv.gz` identifiers. Complementary patterns have identical missing
-masks and opposite calls everywhere else. Labels refer to partners in the
+`patterns.tsv.gz` identifiers. Complementary patterns have opposite calls across all samples in binary
+mode. Legacy results require identical missing masks and opposite observed calls. Labels refer to partners in the
 rendered dataset. Neither a family label nor a complementary pattern alone
 identifies alleles. Expand a sequence in the unitig table to inspect it.
 

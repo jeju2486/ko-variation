@@ -7,10 +7,12 @@ from .locus_calls import UNCHECKED
 from .locus_models import complete_hits
 
 
-def evidence(calls, chrom, start, lengths, circles, u, v, cutoff):
+def evidence(calls, chrom, start, lengths, circles, u, v, cutoff, *, masks=None):
     """Vectorized shortest uncovered gap between half-open intervals, by isolate."""
     a, b = chrom[u], chrom[v]
     x, y = calls[u], calls[v]
+    if masks is not None:
+        x, y = np.where(masks, -1, (x, y))
     present = (x == 1) & (y == 1)
     possible = (x != 0) & (y != 0)
     unchecked = possible & ((a == UNCHECKED) | (b == UNCHECKED))

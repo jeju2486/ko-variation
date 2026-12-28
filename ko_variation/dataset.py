@@ -12,7 +12,7 @@ from .discovery_store import atomic_json, digest
 
 SCHEMA = "kovar-loci-1"
 # Bump the corresponding revision when saved work can no longer be reused.
-REVISIONS = {"reconstruction": 1, "calculation": 1}
+REVISIONS = {"reconstruction": 1, "calculation": 2}
 # Original v0.9.7 LF and CRLF fingerprints of the three files changed here.
 # For unversioned checkpoints every other module still has to match exactly.
 LEGACY = {

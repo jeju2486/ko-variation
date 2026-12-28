@@ -7,6 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tool 2 revision 2 uses binary assigned detections and keeps uncertainty
+  for distance and reporting. Reuse Tool 1 and start fresh Tool 2 output.
+  Use --masked-calls for revision 1 resume. The [synthetic comparison](benchmarks/README.md#binary-call-benchmark)
+  found fewer null fits with heterogeneous masks. Real cohort savings,
+  frequency shifts and changes in the testing family remain unmeasured.
+
 - Development cleanup keeps the three assembly commands in the core.
   Older command aliases and reports install from `./kovar_research`.
   Historical SPA, the R wrapper and the MI/PC benchmark remain at eafaec0.

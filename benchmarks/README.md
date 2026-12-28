@@ -63,6 +63,29 @@ The table reports proportions on a 0–1 scale and `NA` for undefined metrics.
   establish asymptotic complexity, calibration under population structure,
   or performance on real cohorts.
 
+## Binary call benchmark
+
+Run `python benchmarks/binary_calls.py --out ../binary_calls.json` with the
+development checkout installed. Each seed generates 32 loci in 192 samples
+on a star tree. Four disjoint pairs share a binary signal with 27 flips per
+state, two positive and two negative. The remaining loci are independent.
+The second panel marks four randomly chosen zeros per locus unresolved,
+keeping assigned detections identical. This deliberately creates many
+distinct masks. It does not simulate how often real placements fail.
+
+One worker runs both production policies in alternating order across seeds.
+The uncertain panel also runs exhaustive binary discovery with dense effects.
+Tool 2 elapsed time includes startup and I/O and excludes data generation.
+Compare eligible pairs, failures, fitted signs and hit identities alongside
+timings. With seeds 712–714 all 496 pairs were eligible in every production
+run. Each recovered exactly the four planted signs. Binary effects matched
+the reference exports, while switching from masked to binary changed beta
+by up to 0.161. Median elapsed seconds were 6.25 masked and 2.83 binary
+on uncertain panels (496 versus 31 null fits), and 2.35 and 2.25 on complete
+controls (31 fits each). The complete controls had no consistent timing gain.
+These local measurements cannot predict cohort runtime or calibration under
+population structure. The number of candidate pairs remains quadratic.
+
 ## Tool 2 decision and effect checks
 
 Run from an installed development checkout. Choose a new JSON report path.

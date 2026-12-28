@@ -89,10 +89,6 @@ def sensitivity(root, n, pairs, seed):
 
 def panel(root, n, width, seed):
     """Nested predictors with small differences, repeated masks and a common response."""
-    folder = root/"data"
-    folder.mkdir(parents=True)
-    names = [f"s{i}" for i in range(n)]
-    (root/"tree").write_text("("+",".join(f"{s}:1" for s in names)+");")
     rng = np.random.default_rng(seed)
     y = (np.arange(n) < n//2).astype(np.int8)
     x = y.copy()
@@ -109,6 +105,15 @@ def panel(root, n, width, seed):
         if j%4 == 3:
             calls[j, -2:] = -1
     calls[-1] = y
+    return write_panel(root, calls)
+
+
+def write_panel(root, calls):
+    width, n = calls.shape
+    folder = root/"data"
+    folder.mkdir(parents=True)
+    names = [f"s{i}" for i in range(n)]
+    (root/"tree").write_text("("+",".join(f"{s}:1" for s in names)+");")
     np.packbits(calls == 1, axis=1).tofile(folder/"presence.bin")
     np.packbits(calls < 0, axis=1).tofile(folder/"missing.bin")
     np.save(folder/"circles.npy", [0,0])

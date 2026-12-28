@@ -47,7 +47,11 @@ inference. Original absences and explicit complete assemblies retain their
 existing rules. Validate on fragmented complete genomes before using this
 heuristic. The reconstruction summary counts these additional zeros.
 
-`similar_loci.npy` orders representatives by missing mask and packed presence
+Binary calculations sort the retained representatives by packed presence.
+All active patterns share one cohort. The mask-specific steps below also
+support legacy `--masked-calls` calculations.
+
+Tool 1's `similar_loci.npy` orders representatives by missing mask and packed presence
 bits. This is a locality heuristic. It does not require all-pairs clustering.
 The index summary reports distances between adjacent distinct patterns within
 each mask. These are not nearest-neighbour distances. MAF filtering precedes

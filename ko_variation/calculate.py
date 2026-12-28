@@ -44,12 +44,16 @@ def prepare(args, manifest, work, timing):
     n, width = len(samples), manifest["loci"]
     shape = width, n
     calls = np.lib.format.open_memmap(work/"calls.npy", "w+", dtype="i1", shape=shape)
-    packed = [np.memmap(args.input/name, dtype="u1", mode="r", shape=(width, (n+7)//8))
-              for name in ("presence.bin", "missing.bin")]
+    packed_shape = (width, (n+7)//8)
+    present = np.memmap(args.input/"presence.bin", "u1", "r", shape=packed_shape)
+    if args.masked_calls:
+        missing = np.memmap(args.input/"missing.bin", "u1", "r", shape=packed_shape)
     for first in range(0, width, 4096):
         section = slice(first, first+4096)
-        present, missing = [np.unpackbits(m[section], axis=1, count=n) for m in packed]
-        calls[section] = np.where(missing, -1, present)
+        calls[section] = np.unpackbits(present[section], axis=1, count=n)
+        if args.masked_calls:
+            mask = np.unpackbits(missing[section], axis=1, count=n)
+            calls[section][mask.astype(bool)] = -1
     calls.flush()
     np.save(work/"covariance.npy", build_tree_covariance(args.tree, samples).K)
     info = models.index_patterns(work, args.out, samples, args.min_maf,
@@ -57,7 +61,8 @@ def prepare(args, manifest, work, timing):
     if args.search == "bounded" or args.effect_backend == "neighbour":
         tick = clock()
         masks = bounded_loci.prepare(args.input, work, "similar_loci.npy" in manifest["products"],
-                                    args.min_cell_count if args.search == "bounded" else None)
+                                    args.min_cell_count if args.search == "bounded" else None,
+                                    binary=not args.masked_calls)
         timing["index_build"] = clock()-tick
         if masks is not None:
             info["active_mask_summary"] = masks
@@ -140,8 +145,12 @@ def legacy_query(folder, work, calls, lengths, circles, skipped):
         rows = rows[(rows["locus"] >= 0) & (rows["evidence"] != 3)]
         key = rows["locus"], rows["sample"]
         chrom[key], pos[key] = rows["contig"], rows["start"]
+    # Distance uncertainty always follows the original placement evidence.
+    missing = np.memmap(folder/"missing.bin", "u1", "r", shape=(len(calls), (calls.shape[1]+7)//8))
+
     def query(u, v):
-        hits = evidence(calls, chrom, pos, lengths, circles, u, v, 0)
+        masks = np.unpackbits(missing[np.stack((u, v))], axis=2, count=calls.shape[1])
+        hits = evidence(calls, chrom, pos, lengths, circles, u, v, 0, masks=masks)
         inferred = (((calls[u] == 1) & (chrom[u] < 0)) | ((calls[v] == 1) & (chrom[v] < 0))).sum(1)
         for item, n in zip(hits, inferred, strict=True):
             _, gap, *coverage = item
@@ -321,7 +330,8 @@ def run(args, manifest, identity, started):
                   distance_io_and_expansion=measured-searched-timing["gap_queries"],
                   export_io=exported-measured-timing["effect_jobs"]-timing["effect_index"],
                   shutdown_and_hashes=finished-exported)
-    summary.update(info, **effects, samples=len(manifest["samples"]), distal_bp=args.distal_bp,
+    summary.update(info, **effects, call_policy="masked" if args.masked_calls else "binary",
+                   samples=len(manifest["samples"]), distal_bp=args.distal_bp,
                    dataset=identity["dataset"], reused_distances=reused,
                    **hashes, wall_seconds=dict(timing), elapsed_seconds=finished-started,
                    seconds=dict(prepare=prepared-start, search=searched-prepared, distance=measured-searched,
@@ -337,6 +347,8 @@ def main(argv=None):
     version_option(p)
     for key in ("input", "tree", "out"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--masked-calls", action="store_true",
+                   help="Use legacy pairwise missingness for comparison or revision 1 resume.")
     p.add_argument("--min-maf", type=float, default=.05)
     p.add_argument("--min-cell-count", type=int, default=20)
     p.add_argument("--alpha", type=float, default=.05)
@@ -372,12 +384,15 @@ def main(argv=None):
         if compiled_contrasts is None:
             p.error("Install the tree extra for compiled tree calculations")
     started = clock()
-    manifest = calculation_dataset(args.input, args.search == "bounded" or args.effect_backend == "neighbour")
+    use_order = args.search == "bounded" or args.effect_backend == "neighbour"
+    manifest = calculation_dataset(args.input, args.masked_calls and use_order)
     if len(manifest["samples"]) < 4:
         p.error("At least four samples required")
     settings = {k: v for k, v in vars(args).items() if k not in
                 ("input", "tree", "out", "threads", "memory_gb", "resume", "distal_bp")}
-    identity = dict(revision=REVISIONS["calculation"], dataset=dataset_key(manifest),
+    if args.masked_calls:
+        del settings["masked_calls"]  # Preserve the revision 1 contract.
+    identity = dict(revision=1 if args.masked_calls else REVISIONS["calculation"], dataset=dataset_key(manifest),
                     manifest=digest(args.input/"manifest.json"), tree=digest(args.tree),
                     settings=settings, numpy=np.__version__, scipy=scipy.__version__,
                     numba=version("numba") if tree else None,
