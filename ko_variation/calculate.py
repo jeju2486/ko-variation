@@ -1,4 +1,4 @@
-"""Phylogeny-adjusted tests and threshold-independent gap evidence for a reconstructed dataset."""
+"""Phylogeny-adjusted tests on a DBG cleaner run, graph directory or legacy Tool 1 dataset."""
 from __future__ import annotations
 
 import argparse
@@ -385,7 +385,8 @@ def main(argv=None):
         if args.search != "hierarchy" or args.coarse_screen == "none" or not 0 < args.coarse_retain <= 1:
             p.error("--coarse-retain requires hierarchy with PC screening and a fraction in (0, 1]")
     args.null_backend = args.null_backend or "dense"
-    cleaner = (args.input/"graph.json").is_file() and not (args.input/"manifest.json").exists()
+    from .cleaner import graph_folder
+    cleaner = graph_folder(args.input)
     args.effect_backend = args.effect_backend or ("neighbour" if production and not cleaner else "dense")
     del args.mode  # Fingerprint the resolved settings, regardless of spelling.
     if (min(args.min_cell_count, args.distal_bp) < 0 or args.threads < 1 or
@@ -394,6 +395,7 @@ def main(argv=None):
         p.error("Invalid statistical or resource settings")
     if cleaner:
         from .conditional import run as run_conditional
+        args.input = cleaner
         return run_conditional(args)
     tree = "tree" in (args.null_backend, args.effect_backend)
     if tree:

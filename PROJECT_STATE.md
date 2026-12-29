@@ -7,9 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- Experimental [conditional Tool 2](docs/conditional.md) reads DBG cleaner
-  products directly with separate checkpoints. Keep the legacy Tool 1 path
-  and Tool 3 intact. The [synthetic pilot](benchmarks/README.md) recovered all
+- [Conditional calculation and visualisation](docs/conditional.md) accept
+  DBG cleaner 0.1.2 runner or graph directories directly. Default to carriage
+  and full coding alleles. Tool 1 remains for legacy datasets. Cuttlefish
+  and gfa1_parser are unnecessary for the new workflow. Optional markers
+  recovered a shared signal lost after splitting exact alleles in a
+  [matched synthetic comparison](benchmarks/README.md#optional-markers).
+  The [original pilot](benchmarks/README.md#conditional-tool-2-pilot) recovered all
   four planted components. Two of 20 null panels had discoveries in both
   modes. Larger structured calibration and real-cohort scaling remain open.
 

@@ -1,15 +1,28 @@
-# Tool 2 with DBG cleaner inputs
+# Calculation and visualisation with DBG cleaner
+
+Verified with DBG cleaner 0.1.2 (4fab302). Its runner defaults to no unitig
+mapping. Panaroo membership, annotations and assemblies supply the graph.
+You can skip Tool 1, Cuttlefish and `gfa1_parser`. The base KOVAR installation
+(`python -m pip install -e .`) suffices for both commands.
 
 Use a fresh output directory, the unmodified cleaner directory and a rooted
 Newick tree with branch lengths and exactly the graph sample names. Supply a
 biologically appropriate root. Tool 2 uses the supplied root as written.
 
+If you have an existing run, start at `kovar-calculate` and substitute its
+path for `cleaner-output`. Otherwise, from the dataset parent directory with
+[DBG cleaner installed](https://github.com/jeju2486/DBG_cleaner/tree/4fab302),
+run the following with your dataset name.
+
 ```sh
+OUT=cleaner-output dbg-cleaner-run mydataset run
 kovar-calculate --input cleaner-output --tree rooted.nwk \
   --out conditional-run --mode production --threads 2
+kovar-visualise --input cleaner-output --results conditional-run --out view
 ```
 
-Add `--resume` to continue. For a paired comparison, use `--mode reference`
+The run directory and `cleaner-output/graph` identify the same dataset.
+Add `--resume` to the calculation to continue. For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
 An input containing a Tool 1 manifest follows the existing legacy workflow.
 Otherwise `graph.json` selects this experimental branch. Both conditional modes
@@ -17,6 +30,14 @@ use dense PQL null and effect fits. The legacy neighbour, tree, hierarchy,
 masked-call, memory-budget and manual test-count options are unavailable here.
 
 ## Calls and observations
+
+Each exact coding allele is tested separately. Neutral sequence changes
+can split a shared signal across alleles below the frequency or cell-count
+filters. A short marker may pool those backgrounds. For a sensitivity
+analysis, use a separate cleaner run with `--with-unitigs` and a fresh
+calculation directory. Mapping is optional. KOVAR includes markers when
+supplied. The Bonferroni denominator changes with the feature set, so
+predefine the primary analysis and report sensitivity runs separately.
 
 The reader checks the graph schema, sample order, binary tables, IDs, parent
 links, copy counts, allele placements and mask consistency. Keep these products
@@ -29,8 +50,10 @@ together with the results. The identity records their content digests.
   `marker_callable.tsv` row. A positive outside a mask remains in the input
   evidence and is excluded from that conditional calculation.
 - `graph.json` maps IDs to families, alleles, unitigs and placements.
-  Retain `hits.tsv`, `uncertainty.tsv` and `intervals.tsv` in place. Their
-  hashes are checked on resume. Intergenic tests await interval callability.
+  Retain `uncertainty.tsv` and `intervals.tsv`. Intergenic tests await
+  interval callability. The runner emits header-only marker tables and
+  `hits.tsv` without mapping. These three files may be absent in marker-free
+  exports. Keep the same file set on resume.
 
 The two letters in a component follow lexicographic locus ID order. C denotes
 carriage and V denotes a full allele or a locus-specific marker.
@@ -86,7 +109,20 @@ does not establish a functional interaction.
 `conditional.sqlite` commits one response at a time. Resume checks the separate
 revision, inputs, tree, analysis settings and numerical library versions.
 Thread count may change. The elapsed time in `conditional_summary.json` covers
-the latest invocation. Tool 3 does not consume these outputs.
+the latest invocation.
+
+## Offline matrix
+
+Open `view/matrix.html`. Tool 3 displays signed distal fits by feature,
+ordered by family, locus, kind and ID. The zero-based row order in
+`conditional_features.tsv.gz` supplies the axis ranks and the numeric IDs
+in `bins.tsv.gz`. The ranks do not represent genomic positions. Inspect
+the feature pairs and components for each bin. The family table counts
+distinct test IDs within each family pair. The matrix counts feature labels.
+The same physical locus can contribute several labels. Use `--region`,
+`--bins` and `--detail-limit` to control the view. The legacy `--index` option
+is unavailable. Resume older conditional runs once to export the feature
+table and result hashes without repeating completed responses.
 
 The graph and dense covariance are held in memory. Distinct callable
 intersections can require many dense decompositions and null fits. Pair

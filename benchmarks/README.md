@@ -1,5 +1,27 @@
 # Manuscript reproducibility and development
 
+## Optional markers
+
+Run `python -m benchmarks.conditional_markers` for a paired comparison with
+320 synthetic samples, seed 42 and three alternating single-worker runs per
+configuration. The times below cover Tool 2 only on a Windows workstation.
+
+| Allele representation | Markers | Bonferroni family | Null fits | Median seconds | Planted locus pairs recovered |
+|---|---|---:|---:|---:|---:|
+| Common alleles | Off | 98 | 22 | 2.20 | 4/4 |
+| Common alleles | On | 172 | 30 | 2.79 | 4/4 |
+| Split alleles | Off | 72 | 12 | 1.57 | 3/4 |
+| Split alleles | On | 138 | 29 | 2.51 | 4/4 |
+
+Splitting each of two C states across 25 backgrounds places every exact
+allele below 5% frequency. One marker tags a shared C state and recovers
+the C–D association. This constructed counterexample demonstrates a possible
+loss of sensitivity. The frequency of this problem and the runtime difference
+on real graphs remain unknown. The benchmark simulates calls directly and
+excludes graph construction. Shared significant non-marker rows agreed in
+both comparisons. The two feature sets have different multiple-testing
+thresholds and need not give identical results in general.
+
 ## Conditional Tool 2 pilot
 
 Run `python -m benchmarks.conditional --null-panels 20` with psutil installed.

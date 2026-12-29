@@ -1,18 +1,33 @@
 # KOVAR 0.9.7
 
 KOVAR identifies associations between binary pangenome features after adjustment
-for a phylogeny-derived sample covariance. Direct unitig discovery combines
-unique-pattern reuse, a global tree-PC coarse screen, hierarchical search and
-adaptive significance bounds. The output describes covariation; it does not
-establish causality or biological epistasis.
+for a phylogeny-derived sample covariance. Covariation alone cannot establish
+causality or biological epistasis.
+
+## DBG cleaner workflow
+
+For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
+and a matching rooted tree. The default tests locus carriage and full coding
+alleles. It requires no Tool 1 reconstruction, unitig catalogue, Cuttlefish,
+`gfa1_parser` or optional Python extras. Install DBG cleaner separately to
+build the graph. Existing marker-enabled graphs remain supported.
+
+```sh
+python -m pip install -e .
+kovar-calculate --input cleaner-run --tree rooted.nwk --out results --mode production
+kovar-visualise --input cleaner-run --results results --out view
+```
+
+Use either the run directory or its `graph/` child. Open `view/matrix.html`.
+This experimental workflow has separate results and checkpoints. See the
+[matched marker comparison](benchmarks/README.md#optional-markers) before
+choosing features.
+
+## Legacy unitig workflow
 
 The experimental [three-tool workflow](docs/three_tools.md) separates
 Panaroo-based locus reconstruction, statistical analysis and offline display.
 Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
-
-Tool 2 also accepts [DBG cleaner outputs](docs/conditional.md) for experimental
-conditional carriage, full-allele and marker tests. These have a separate
-checkpoint and result format.
 
 | Command | Inputs | Main output |
 |---|---|---|
@@ -39,11 +54,12 @@ directories separate from this workflow.
 From this release checkout, using Python 3.10 or newer:
 
 ```bash
-python -m pip install -e '.[loci,tree]'
+python -m pip install -e .
 kovar-calculate --version
 ```
 
-The base distribution installs the three commands above. To keep the older
+The base distribution installs the three commands above. The legacy workflow
+can add the `loci` and `tree` extras. To keep the older
 command aliases and downstream reports, install the optional package from
 the same checkout. Omit the extras for the basic research commands.
 

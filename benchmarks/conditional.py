@@ -11,7 +11,7 @@ import numpy as np
 from ko_variation.calculate import main
 
 
-def panel(root, seed=42, null=False, n=320):
+def panel(root, seed=42, null=False, n=320, *, markers=True, split=False):
     rng = np.random.default_rng(seed)
     samples = [f"s{i}" for i in range(n)]
     tree = root/"tree.nwk"
@@ -45,22 +45,32 @@ def panel(root, seed=42, null=False, n=320):
         tables["carriage"][locus] = present
         tables["allele_callable"][locus] = mask
         versions = [present] if variant is None else [~variant, variant]
+        if split and locus == "C":
+            # Neutral backgrounds split each C state into rare exact alleles.
+            # A short marker shared across backgrounds still encodes the state.
+            versions = [bits & (np.arange(n) % 25 == b)
+                        for b in range(25) for bits in versions]
         for k, bits in enumerate(versions):
+            if not (bits & mask).any():
+                continue
             name = locus+str(k)
             graph["alleles"][name] = dict(locus=locus, sequence="seq"+name)
             tables["alleles"][name] = bits & mask
-        if variant is not None:
+        if markers and variant is not None:
             name = "m"+locus
-            graph["markers"][name] = dict(locus=locus, unitig="shared", alleles=[locus+"1"])
+            members = [locus+str(k) for k in range(1, len(versions), 2)
+                       if locus+str(k) in graph["alleles"]]
+            graph["markers"][name] = dict(locus=locus, unitig="shared", alleles=members)
             tables["markers"][name] = variant & mask
             marker_mask = mask.copy()
             if locus == "D":
                 marker_mask[::19] = False
             tables["marker_callable"][name] = marker_mask
         for i in np.flatnonzero(present):
+            allele = next((locus+str(k) for k, bits in enumerate(versions) if bits[i]), None)
             graph["paths"][i]["occurrences"].append(dict(
                 locus=locus, start=20000*j+1, end=20000*j+100,
-                allele=locus+str(int(variant[i]) if variant is not None else 0) if mask[i] else None))
+                allele=allele if mask[i] else None))
 
     (root/"graph.json").write_text(json.dumps(graph))
     for table, rows in tables.items():

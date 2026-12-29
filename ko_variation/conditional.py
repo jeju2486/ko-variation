@@ -16,7 +16,7 @@ from threadpoolctl import threadpool_limits
 
 from . import cleaner, glmm
 from .bounded_loci import VarianceBound
-from .dataset import fingerprints, output_dir
+from .dataset import fingerprints, output_dir, read_json
 from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, write_gzip
 from .kinship import build_tree_covariance
@@ -189,8 +189,15 @@ def run(args):
             args.bonferroni_tests is not None):
         raise ValueError("DBG cleaner requires intrinsic masks, dense fits, automatic family size "
                          "and exhaustive or bounded search without --memory-gb")
-    inputs = {f: digest(args.input/f) for f in cleaner.FILES}
-    samples, groups, spans = cleaner.load(args.input, args.min_maf)
+    graph = read_json(args.input/"graph.json")
+    inputs = cleaner.inputs(args.input, graph)
+    samples, groups, spans = cleaner.load(args.input, args.min_maf, graph)
+    families = {key: info["family"] for key, info in graph["loci"].items()}
+    markers = len(graph.get("markers", {}))
+    del graph
+    counts = Counter(f.kind for _, labels in groups for f in labels)
+    print(f"[conditional] retained {counts['carriage']:,} carriage, {counts['allele']:,} "
+          f"alleles, {counts['marker']:,} markers", flush=True)
     tree = build_tree_covariance(args.tree, samples)
     if tree.details["n_tree_tips"] != len(samples):
         raise ValueError("Tree tips must match graph samples exactly")
@@ -204,7 +211,15 @@ def run(args):
     with output_dir(args.out, "conditional", identity, args.resume), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
             stats = analyse(args, groups, spans, tree.K, threshold, db)
+        features = args.out/"conditional_features.tsv.gz"
+        write_gzip(features, ["family", "locus", "kind", "feature", "pattern"],
+                   sorted((families[f.locus], *f, i) for i, (_, labels) in enumerate(groups)
+                          for f in labels))
         summary = dict(stats, samples=len(samples), retained_patterns=len(groups),
+                       marker_catalogue_size=markers, retained_by_kind=dict(counts),
+                       features_digest=digest(features), dataset=inputs["graph.json"],
+                       associations_digest=digest(args.out/"conditional.tsv.gz"),
+                       distal_bp=args.distal_bp,
                        retained_labels=sum(len(labels) for _, labels in groups),
                        bonferroni_tests=family, threshold=threshold if family else None,
                        elapsed_seconds=perf_counter()-started)

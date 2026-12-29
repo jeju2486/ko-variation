@@ -2,13 +2,34 @@
 from collections import defaultdict, namedtuple
 import csv
 
-from .dataset import read_json
+from .dataset import digest, read_json
 
-FILES = ("graph.json", "carriage.tsv", "alleles.tsv", "markers.tsv",
-         "allele_callable.tsv", "marker_callable.tsv", "intervals.tsv",
-         "uncertainty.tsv", "hits.tsv")
+FILES = ("graph.json", "carriage.tsv", "alleles.tsv", "allele_callable.tsv",
+         "intervals.tsv", "uncertainty.tsv")
+MARKER_FILES = ("markers.tsv", "marker_callable.tsv", "hits.tsv")
 Feature = namedtuple("Feature", "locus kind name")
 Pattern = namedtuple("Pattern", "variant mask bits")
+
+
+def graph_folder(folder):
+    """Accept a runner directory or its graph child. Tool 1 manifests take priority."""
+    if (folder/"manifest.json").is_file():
+        return None
+    for path in (folder, folder/"graph"):
+        if (path/"graph.json").is_file():
+            return path
+    return None
+
+
+def mapped(graph):
+    return bool(graph.get("markers") or graph.get("unitigs") or graph.get("matcher"))
+
+
+def inputs(folder, graph):
+    # 0.1.2 emits header-only tables without mapping. Preserve their original
+    # digests on resume, but also accept an explicitly marker-free export.
+    names = FILES + tuple(f for f in MARKER_FILES if mapped(graph) or (folder/f).exists())
+    return {name: digest(folder/name) for name in names}
 
 
 def matrix(folder, name, samples, expected):
@@ -27,16 +48,22 @@ def matrix(folder, name, samples, expected):
     return rows
 
 
-def load(folder, maf):
-    g = read_json(folder/"graph.json")
+def load(folder, maf, graph=None):
+    g = read_json(folder/"graph.json") if graph is None else graph
     samples = g["samples"]
     if (g["schema"] != "dbg-cleaner-1" or len(samples) < 4 or
             len(set(samples)) != len(samples) or not all(samples)):
         raise ValueError("Expected dbg-cleaner-1 and at least four distinct samples")
-    loci, alleles, markers = g["loci"], g["alleles"], g["markers"]
+    loci, alleles, markers = g["loci"], g["alleles"], g.get("markers", {})
     carriage = matrix(folder, "carriage", samples, loci)
     callable_a = matrix(folder, "allele_callable", samples, loci)
-    callable_m = matrix(folder, "marker_callable", samples, markers)
+
+    def optional_matrix(name):
+        if mapped(g) or (folder/(name+".tsv")).exists():
+            return matrix(folder, name, samples, markers)
+        return {}
+
+    callable_m = optional_matrix("marker_callable")
     groups = defaultdict(list)
 
     def add(locus, kind, name, bits, mask):
@@ -68,7 +95,7 @@ def load(folder, maf):
         add(locus, "allele", name, bits, callable_a[locus])
     if any(mask & ~seen[locus] for locus, mask in callable_a.items()):
         raise ValueError("Missing allele in callable sample")
-    for name, bits in matrix(folder, "markers", samples, markers).items():
+    for name, bits in optional_matrix("markers").items():
         marker = markers[name]
         locus = marker["locus"]
         if (locus not in loci or callable_m[name] & ~callable_a[locus] or

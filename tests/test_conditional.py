@@ -1,6 +1,7 @@
 """Conditional product validation, ground truth and interrupted restart."""
 from collections import Counter
 from itertools import combinations
+import gzip
 import json
 from pathlib import Path
 import sqlite3
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from benchmarks.conditional import panel, results, compare
-from ko_variation import cleaner, conditional
+from ko_variation import cleaner, conditional, visualise
 from ko_variation.calculate import main
 
 
@@ -47,8 +48,10 @@ class ConditionalTests(unittest.TestCase):
             db.close()
         fast = self.calculate("continued", "production", "--resume", "--threads", "2")
         fresh = self.calculate("bounded")
-        self.assertEqual({k: v for k, v in fast.items() if k != "elapsed_seconds"},
-                         {k: v for k, v in fresh.items() if k != "elapsed_seconds"})
+        # Gzip headers record the time of export. Compare decoded records below.
+        volatile = {"elapsed_seconds", "features_digest", "associations_digest"}
+        self.assertEqual({k: v for k, v in fast.items() if k not in volatile},
+                         {k: v for k, v in fresh.items() if k not in volatile})
         hits = results(self.root/"continued")
         compare(results(self.root/"fresh"), hits)
         compare(results(self.root/"bounded"), hits)
@@ -109,6 +112,46 @@ class ConditionalTests(unittest.TestCase):
         path.unlink()
         with self.assertRaises(FileNotFoundError):
             self.calculate("missing")
+
+    def test_runner_without_unitigs(self):
+        run = self.root/"run"
+        graph = run/"graph"
+        graph.mkdir(parents=True)
+        tree = panel(graph, markers=False)
+        out = self.root/"calculation"
+        args = ["--tree", str(tree), "--mode", "production", "--out", str(out)]
+        main(args+["--input", str(run)])
+        main(args+["--input", str(graph), "--resume"])
+        summary = json.loads((out/"conditional_summary.json").read_text())
+        self.assertEqual(summary["marker_catalogue_size"], 0)
+        self.assertEqual(summary["retained_by_kind"], {"carriage": 5, "allele": 10})
+        self.assertEqual(summary["bonferroni_tests"], 98)
+        hits = results(out)
+        self.assertEqual(Counter(r["component"] for r in hits),
+                         {"CC": 1, "CV": 2, "VC": 2, "VV": 4})
+        view = self.root/"view"
+        command = ["--input", str(run), "--results", str(out), "--out", str(view)]
+        visualise.main(command)
+        html = (view/"matrix.html").read_text(encoding="utf8")
+        data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+        self.assertEqual({p[6] for p in data["pairs"]}, {r["test_id"] for r in hits})
+        self.assertEqual({f["kind"] for f in data["loci"].values()}, {"carriage", "allele"})
+        with gzip.open(out/"conditional_features.tsv.gz", "rt") as stream:
+            self.assertEqual(len(stream.readlines()), 16)
+        calls = graph/"carriage.tsv"
+        original = calls.read_bytes()
+        calls.write_bytes(original+b"\n")
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            visualise.main(command)
+        calls.write_bytes(original)
+        for name in cleaner.MARKER_FILES:
+            (graph/name).unlink()
+        self.assertEqual(len(cleaner.load(graph, .05)[1]), summary["retained_patterns"])
+        with self.assertRaisesRegex(ValueError, "Incompatible"):
+            main(args+["--input", str(run), "--resume"])
+        (graph/"graph.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            visualise.main(command)
 
     def test_gap(self):
         spans = {("a", 0): [("c", 2, 10, 100)], ("b", 0): [("c", 80, 98, 100)]}

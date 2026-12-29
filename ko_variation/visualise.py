@@ -78,12 +78,30 @@ def inspection(args, pairs, info, binary=False):
     return dict(loci=loci, sequences=sequences, pairs=pairs)
 
 
-def render(args, n, summary, annotations):
+def conditional_rows(results, features):
+    """Map feature labels to display ranks, preserving the oriented test ID."""
+    ranks = {(f["locus"], f["kind"], f["feature"]): i for i, f in enumerate(features)}
+    for row in records(results/"conditional.tsv.gz"):
+        if row["status"] != "OK" or row["distance"] != "distal":
+            continue
+        def rank(side):
+            return ranks[row[side+"_locus"], row[side+"_kind"], row[side]]
+        yield dict(predictor_locus=rank("predictor"), response_locus=rank("response"),
+                   beta_status=row["effect_status"], beta=row["beta"], beta_method="DENSE",
+                   min_gap_bp=row["minimum_gap_bp"], measured=row["placed_samples"],
+                   unknown=0, unchecked=0, test_id=row["test_id"], component=row["component"])
+
+
+def render(args, n, summary, annotations, features=None):
     rows, cols = region(args.region, n)
-    rank = np.empty(n, dtype=int)
-    with gzip.open(args.input/"genomic_order.tsv.gz", "rt") as handle:
-        for r in csv.DictReader(handle, delimiter="\t"):
+    if features is not None:
+        rank = range(n)
+        items = conditional_rows(args.results, features)
+    else:
+        rank = np.empty(n, dtype=int)
+        for r in records(args.input/"genomic_order.tsv.gz"):
             rank[int(r["locus"])] = int(r["rank"])
+        items = select(args, summary, rank, rows, cols)
     height, width = [min(args.bins, hi-lo) for lo, hi in (rows, cols)]
     total = np.zeros((height, width))
     count = np.zeros_like(total, dtype=np.int64)
@@ -95,7 +113,7 @@ def render(args, n, summary, annotations):
     signed = np.zeros((2, height, width))
     endpoints = np.full((2, height, width, 2), -1, dtype=np.int64)
     pairs = [] if annotations and args.detail_limit else None
-    for item in select(args, summary, rank, rows, cols):
+    for item in items:
         u, v = int(item["predictor_locus"]), int(item["response_locus"])
         a, b = int(rank[u]), int(rank[v])
         cells = set()
@@ -118,6 +136,8 @@ def render(args, n, summary, annotations):
             else:
                 pairs.append([u, v, value, item["beta_method"], int(item["min_gap_bp"]),
                               sorted(i*width+j for i, j in cells)])
+                if features is not None:
+                    pairs[-1].extend([item["test_id"], item["component"]])
         for cell in cells:
             if (not count[cell] or abs(value) > abs(peak[cell]) or
                     (abs(value) == abs(peak[cell]) and (u, v) < tuple(detail[cell][:2]))):
@@ -140,7 +160,9 @@ def render(args, n, summary, annotations):
     # Components are descriptive, resolution-dependent and include mirrored bins.
     components, regions = label(count > 0)
     families = {}
-    if annotations:
+    if features is not None:
+        families = {i: f["family"] for i, f in enumerate(features)}
+    elif annotations:
         wanted = set(detail[count > 0, :2].ravel())
         wanted.update(endpoints[endpoints >= 0])
         with gzip.open(args.input/"loci.tsv.gz", "rt", encoding="utf8") as stream:
@@ -178,10 +200,16 @@ def render(args, n, summary, annotations):
                ((i, a.start, a.stop, b.start, b.stop, int(occupied[i]))
                 for i,(a,b) in enumerate(find_objects(components), 1)))
 
-    data = inspection(args, pairs, read_json(args.input/"manifest.json"), summary.get("call_policy") == "binary") if pairs else None
+    data = None
+    if pairs and features is not None:
+        data = dict(loci={i: features[i] for pair in pairs for i in pair[:2]}, pairs=pairs)
+    elif pairs:
+        data = inspection(args, pairs, read_json(args.input/"manifest.json"), summary.get("call_policy") == "binary")
     meta = dict(details=bool(data), detail_limit=args.detail_limit, regions=int(regions), rows=rows, columns=cols, height=height, width=width, fits=shown, failed=failed,
                 distal_bp=summary["distal_bp"], dataset=summary["dataset"],
                 associations=summary["associations_digest"])
+    if features is not None:
+        meta.update(conditional=True, features=summary["features_digest"])
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
     before, after = template.split("/*TILES*/")
     with (args.out/"matrix.html").open("w", encoding="utf8") as page:
@@ -202,7 +230,7 @@ def main(argv=None):
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
     p.add_argument("--detail-limit", type=int, default=50000,
-                   help="Embed family and unitig details including sequences up to this many fits (0 disables)")
+                   help="Embed family and feature details up to this many fits (0 disables)")
     args = p.parse_args(argv)
     if args.detail_limit < 0:
         p.error("--detail-limit cannot be negative")
@@ -211,6 +239,25 @@ def main(argv=None):
     if args.index and args.index.resolve().parent == args.out.resolve():
         if args.index.name.lower() in VIEW_FILES:
             p.error("Choose an index filename separate from the view products")
+    from .cleaner import FILES, MARKER_FILES, graph_folder
+    graph = graph_folder(args.input)
+    if graph:
+        if args.index:
+            p.error("--index is only available for legacy results")
+        summary = read_json(args.results/"conditional_summary.json")
+        if "features_digest" not in summary:
+            p.error("Resume kovar-calculate once to export the conditional feature table")
+        features = args.results/"conditional_features.tsv.gz"
+        inputs = read_json(args.results/"conditional_identity.json")["dataset"]
+        current = {name: digest(graph/name) for name in FILES + MARKER_FILES
+                   if (graph/name).is_file()}
+        if (current != inputs or current.get("graph.json") != summary["dataset"] or
+                digest(features) != summary["features_digest"] or
+                digest(args.results/"conditional.tsv.gz") != summary["associations_digest"]):
+            raise ValueError("Conditional graph or result files do not match the calculation")
+        # Keep a blank canvas for a graph with no variable features.
+        render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
+        return 0
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] not in (dataset_key(info), digest(args.input/"manifest.json")):

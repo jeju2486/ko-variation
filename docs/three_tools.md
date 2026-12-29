@@ -1,4 +1,7 @@
-# KOVAR 0.9.7 workflow
+# KOVAR 0.9.7 legacy unitig workflow
+
+For [DBG cleaner runs](conditional.md), go straight to calculation and
+visualisation. The reconstruction steps below apply only to the older inputs.
 
 The three commands exchange files through a versioned dataset (`kovar-loci-1`).
 They can run on separate machines. Reconstruction is experimental. Check the
