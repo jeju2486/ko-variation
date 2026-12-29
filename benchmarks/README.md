@@ -1,5 +1,28 @@
 # Manuscript reproducibility and development
 
+## Conditional Tool 2 pilot
+
+Run `python -m benchmarks.conditional --null-panels 20` with psutil installed.
+The temporary synthetic tables exercise the calculation contract directly.
+They do not benchmark assembly or cleaner accuracy. The 320 samples are
+arranged in clades of 16. Independent Bernoulli draws and 23% flips plant one
+pair per component, with a separate null locus, shared marker IDs at distinct
+positions, unresolved carriers and different allele and marker masks.
+
+Three paired single-worker runs on Windows (seed 42) gave median elapsed
+times of 3.47 s exhaustive and 2.52 s bounded, about 27% lower. The combined
+benchmark process peaked at 111.5 MiB working set. Both modes found the four
+planted locus pairs, 11 oriented tests and 16 labels with matching scores and
+signed effects (relative tolerance 1e-9). Of 172 eligible labels, compression
+left 111 calculations and the bound rejected 100. Null fits fell from 40 to
+30, exact scores from 172 to 11 and effect fits from 16 to 11.
+
+Under independent null draws (seeds 45–64), 2 of 20 panels had discoveries.
+Exhaustive reruns confirmed both (51 and 57). There were no failed score
+labels. This small pilot cannot establish 5% family-wise calibration or
+predict performance with population structure, correlated missingness or
+large real graphs. Agreement checks implementation consistency only.
+
 For the paper's matched S. aureus evidence benchmark and transferable complex
 prediction inputs, see [S. aureus biological validation](saureus_validation.md).
 

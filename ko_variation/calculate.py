@@ -358,7 +358,8 @@ def main(argv=None):
     p.add_argument("--distal-bp", type=int, default=10000)
     p.add_argument("--mode", choices=("reference", "production"),
                    help="Reference uses exhaustive search and dense effects. Production uses bounded "
-                        "search and neighbour effects. Both use dense nulls.")
+                        "search and neighbour effects. DBG cleaner inputs always use dense effects. "
+                        "Both use dense nulls.")
     p.add_argument("--search", choices=("exhaustive", "bounded", "hierarchy"),
                    help="Bounded uses hierarchical score bounds with full coverage. "
                         "Hierarchy uses representative screening and can miss associations.")
@@ -384,12 +385,16 @@ def main(argv=None):
         if args.search != "hierarchy" or args.coarse_screen == "none" or not 0 < args.coarse_retain <= 1:
             p.error("--coarse-retain requires hierarchy with PC screening and a fraction in (0, 1]")
     args.null_backend = args.null_backend or "dense"
-    args.effect_backend = args.effect_backend or ("neighbour" if production else "dense")
+    cleaner = (args.input/"graph.json").is_file() and not (args.input/"manifest.json").exists()
+    args.effect_backend = args.effect_backend or ("neighbour" if production and not cleaner else "dense")
     del args.mode  # Fingerprint the resolved settings, regardless of spelling.
     if (min(args.min_cell_count, args.distal_bp) < 0 or args.threads < 1 or
             not 0 <= args.min_maf <= .5 or not 0 < args.alpha < 1 or
             args.memory_gb is not None and not .25 <= args.memory_gb < math.inf):
         p.error("Invalid statistical or resource settings")
+    if cleaner:
+        from .conditional import run as run_conditional
+        return run_conditional(args)
     tree = "tree" in (args.null_backend, args.effect_backend)
     if tree:
         from .tree_null import compiled_contrasts

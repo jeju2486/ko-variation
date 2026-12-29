@@ -7,6 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Experimental [conditional Tool 2](docs/conditional.md) reads DBG cleaner
+  products directly with separate checkpoints. Keep the legacy Tool 1 path
+  and Tool 3 intact. The [synthetic pilot](benchmarks/README.md) recovered all
+  four planted components. Two of 20 null panels had discoveries in both
+  modes. Larger structured calibration and real-cohort scaling remain open.
+
 - Complete dense bounded search now tightens variance bounds at ranks 8,
   32 and 128 before wide direct scoring. Only fully negative batches skip
   scoring. The [synthetic comparison](benchmarks/README.md#progressive-variance-refinement)

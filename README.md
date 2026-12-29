@@ -10,6 +10,10 @@ The experimental [three-tool workflow](docs/three_tools.md) separates
 Panaroo-based locus reconstruction, statistical analysis and offline display.
 Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
 
+Tool 2 also accepts [DBG cleaner outputs](docs/conditional.md) for experimental
+conditional carriage, full-allele and marker tests. These have a separate
+checkpoint and result format.
+
 | Command | Inputs | Main output |
 |---|---|---|
 | `kovar-reconstruct` | Unitigs, A/C FASTA, Panaroo directory, assemblies | Reusable locus calls and observed placements |
