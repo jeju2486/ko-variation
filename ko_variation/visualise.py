@@ -89,7 +89,8 @@ def conditional_rows(results, features):
         yield dict(predictor_locus=rank("predictor"), response_locus=rank("response"),
                    beta_status=row["effect_status"], beta=row["beta"], beta_method="DENSE",
                    min_gap_bp=row["minimum_gap_bp"], measured=row["placed_samples"],
-                   unknown=0, unchecked=0, test_id=row["test_id"], component=row["component"])
+                   unknown=0, unchecked=0, test_id=row["test_id"], component=row["component"],
+                   observations=int(row["n"]))
 
 
 def render(args, n, summary, annotations, features=None):
@@ -137,7 +138,7 @@ def render(args, n, summary, annotations, features=None):
                 pairs.append([u, v, value, item["beta_method"], int(item["min_gap_bp"]),
                               sorted(i*width+j for i, j in cells)])
                 if features is not None:
-                    pairs[-1].extend([item["test_id"], item["component"]])
+                    pairs[-1].extend([item["test_id"], item["component"], item["observations"]])
         for cell in cells:
             if (not count[cell] or abs(value) > abs(peak[cell]) or
                     (abs(value) == abs(peak[cell]) and (u, v) < tuple(detail[cell][:2]))):
@@ -210,6 +211,8 @@ def render(args, n, summary, annotations, features=None):
                 associations=summary["associations_digest"])
     if features is not None:
         meta.update(conditional=True, features=summary["features_digest"])
+        if summary.get("features") == "profiles":
+            meta["profiles"] = True
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
     before, after = template.split("/*TILES*/")
     with (args.out/"matrix.html").open("w", encoding="utf8") as page:
@@ -249,8 +252,13 @@ def main(argv=None):
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
         inputs = read_json(args.results/"conditional_identity.json")["dataset"]
-        current = {name: digest(graph/name) for name in FILES + MARKER_FILES
+        products = FILES if "analysis" in inputs else FILES + MARKER_FILES
+        current = {name: digest(graph/name) for name in products
                    if (graph/name).is_file()}
+        if "analysis" in inputs:
+            from .profiles import fingerprints
+            current["analysis"] = fingerprints(graph.parent/"analysis")
+            csv.field_size_limit(max(csv.field_size_limit(), 64 << 20))
         if (current != inputs or current.get("graph.json") != summary["dataset"] or
                 digest(features) != summary["features_digest"] or
                 digest(args.results/"conditional.tsv.gz") != summary["associations_digest"]):

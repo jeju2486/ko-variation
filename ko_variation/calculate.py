@@ -349,6 +349,9 @@ def main(argv=None):
     version_option(p)
     for key in ("input", "tree", "out"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--features", choices=("profiles", "alleles"), default=argparse.SUPPRESS,
+                   help="DBG cleaner only. Prefer SNPs and filtered profiles when analysis/ "
+                        "is available. Use alleles for legacy full-allele calculations.")
     p.add_argument("--masked-calls", action="store_true",
                    help="Use legacy pairwise missingness for comparison or revision 1 resume.")
     p.add_argument("--min-maf", type=float, default=.05)
@@ -397,6 +400,8 @@ def main(argv=None):
         from .conditional import run as run_conditional
         args.input = cleaner
         return run_conditional(args)
+    if hasattr(args, "features"):
+        p.error("--features requires a DBG cleaner input")
     tree = "tree" in (args.null_backend, args.effect_backend)
     if tree:
         from .tree_null import compiled_contrasts

@@ -1,7 +1,7 @@
 # Calculation and visualisation with DBG cleaner
 
-Verified with DBG cleaner 0.1.2 (4fab302). Its runner defaults to no unitig
-mapping. Panaroo membership, annotations and assemblies supply the graph.
+Option C targets DBG cleaner 0.2.1 (c51c09f) with the default unitig-free
+runner. Panaroo membership, annotations and assemblies supply the graph.
 You can skip Tool 1, Cuttlefish and `gfa1_parser`. The base KOVAR installation
 (`python -m pip install -e .`) suffices for both commands.
 
@@ -11,17 +11,29 @@ biologically appropriate root. Tool 2 uses the supplied root as written.
 
 If you have an existing run, start at `kovar-calculate` and substitute its
 path for `cleaner-output`. Otherwise, from the dataset parent directory with
-[DBG cleaner installed](https://github.com/jeju2486/DBG_cleaner/tree/4fab302),
+[DBG cleaner installed](https://github.com/jeju2486/DBG_cleaner/tree/c51c09f),
 run the following with your dataset name.
 
 ```sh
 OUT=cleaner-output dbg-cleaner-run mydataset run
-kovar-calculate --input cleaner-output --tree rooted.nwk \
+kovar-calculate --features profiles --input cleaner-output --tree rooted.nwk \
   --out conditional-run --mode production --threads 2
 kovar-visualise --input cleaner-output --results conditional-run --out view
 ```
 
-The run directory and `cleaner-output/graph` identify the same dataset.
+Keep `graph/` and `analysis/` together. The run directory and its `graph/`
+child identify the same dataset. The compact runner combines both commands.
+
+```sh
+DBG_RUN=cleaner-output TREE=rooted.nwk bash examples/run_kovar.sh mydataset
+```
+
+Without `DBG_RUN`, the runner selects the most recently completed unitig-free
+run under `$ROOT/dbg_cleaner_output/mydataset` with the required analysis files.
+`ROOT` defaults to the current directory. Set `OUT`, `RESULTS`, `THREADS`,
+`DISTAL_BP` or `KOVAR_PYTHON` to override the defaults. The runner resumes
+matching profile results and creates a fresh view directory.
+
 Add `--resume` to the calculation to continue. For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
 An input containing a Tool 1 manifest follows the existing legacy workflow.
@@ -31,13 +43,14 @@ masked-call, memory-budget and manual test-count options are unavailable here.
 
 ## Calls and observations
 
-Each exact coding allele is tested separately. Neutral sequence changes
-can split a shared signal across alleles below the frequency or cell-count
-filters. A short marker may pool those backgrounds. For a sensitivity
-analysis, use a separate cleaner run with `--with-unitigs` and a fresh
-calculation directory. Mapping is optional. KOVAR includes markers when
-supplied. The Bonferroni denominator changes with the feature set, so
-predefine the primary analysis and report sensitivity runs separately.
+`--features profiles` requires the DBG cleaner analysis. This is the default
+when the run includes `analysis/`. Incomplete analyses raise an error.
+Older graph-only inputs default to `--features alleles`, which preserves
+the earlier full-allele and optional marker calculation. Select that mode
+explicitly to resume a historical analysis after adding SNP files.
+Option C uses revision 2 of the conditional checkpoint and a separate
+output directory from revision 1. It excludes unitig markers and full
+sequences from the tested feature set.
 
 The reader checks the graph schema, sample order, binary tables, IDs, parent
 links, copy counts, allele placements and mask consistency. Keep these products
@@ -45,32 +58,45 @@ together with the results. The identity records their content digests.
 
 - `carriage.tsv` records assigned copies at a position-specific locus.
   Zero means no assigned detection. Family membership cannot replace it.
-- `alleles.tsv` supplies exact sequence calls. Each uses its locus row in
-  `allele_callable.tsv`. A marker in `markers.tsv` uses its own
-  `marker_callable.tsv` row. A positive outside a mask remains in the input
-  evidence and is excluded from that conditional calculation.
+- Each `snp` is one retained within-locus call vector in `analysis/patterns.tsv`
+  with its own `pattern_masks.tsv` row. Multiple columns with identical calls
+  and masks contribute one SNP label. `variants.tsv` and `pattern_sources.tsv`
+  preserve the one-based alignment positions, bases and original allele IDs.
+- Each `profile` represents an observed sequence of states across **all**
+  retained columns at one locus. Full alleles differing only at excluded
+  sites are grouped. Membership uses `alleles.tsv`, `allele_callable.tsv`
+  and the SNP calls. The intersection of all retained site masks defines
+  complete observations. A missing site excludes that observation from
+  the profile comparison but leaves other callable SNPs available.
+  Each profile is compared with the other complete profiles. A locus
+  without retained sites contributes no profile. Carriage stays independent.
+- The cleaner thresholds in `analysis/settings.json` define which sites
+  construct profiles. KOVAR applies its own feature MAF filter afterwards.
+  A site excluded upstream cannot be recovered by lowering KOVAR's threshold.
+  Frequency alone does not establish biological relevance.
 - `graph.json` maps IDs to families, alleles, unitigs and placements.
   Retain `uncertainty.tsv` and `intervals.tsv`. Intergenic tests await
-  interval callability. The runner emits header-only marker tables and
-  `hits.tsv` without mapping. These three files may be absent in marker-free
-  exports. Keep the same file set on resume.
+  interval callability. Option C ignores marker tables and `hits.tsv`.
 
 The two letters in a component follow lexicographic locus ID order. C denotes
-carriage and V denotes a full allele or a locus-specific marker.
+carriage and V denotes a SNP pattern or a filtered profile in Option C.
 
 | Component | Samples |
 |---|---|
 | CC | All samples |
 | VC | First variant's callable samples, including both states of the other locus |
 | CV | Second variant's callable samples, including both states of the other locus |
-| VV | Intersection of both variant masks, including allele–marker comparisons |
+| VV | Intersection of both variant masks, including SNP–profile comparisons |
 
 Each feature must vary and have minor frequency at least 0.05 on its own
 population above, before intersecting masks. A constant carriage row can have
 informative variants. No carriage significance gate applies. The Bonferroni
 denominator counts **all retained cross-locus label pairs** once across all
 components before pair eligibility. Multiple labels for an identical test
-therefore make the correction conservative. Default family alpha is 0.05.
+therefore make the correction conservative. For instance, a profile and
+a SNP with identical calls still contribute separate labels. A retained
+SNP pattern spanning multiple linked columns contributes just one label.
+Default family alpha is 0.05.
 Each joint table must have at least 20 observations in each cell. Only positive
 cell minima are supported.
 
@@ -119,7 +145,11 @@ ordered by family, locus, kind and ID. The zero-based row order in
 in `bins.tsv.gz`. The ranks do not represent genomic positions. Inspect
 the feature pairs and components for each bin. The family table counts
 distinct test IDs within each family pair. The matrix counts feature labels.
-The same physical locus can contribute several labels. Use `--region`,
+The same physical locus can contribute several labels. The Option C feature
+table includes callable and positive counts, `sites` as column/base pairs,
+and `source_alleles` for lookup in `graph.json`. Expand a feature in the
+offline view to inspect its source. Joint N is the pair's observation count.
+Use `--region`,
 `--bins` and `--detail-limit` to control the view. The legacy `--index` option
 is unavailable. Resume older conditional runs once to export the feature
 table and result hashes without repeating completed responses.

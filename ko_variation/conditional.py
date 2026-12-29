@@ -14,7 +14,7 @@ import scipy
 from scipy.special import chdtri
 from threadpoolctl import threadpool_limits
 
-from . import cleaner, glmm
+from . import cleaner, glmm, profiles
 from .bounded_loci import VarianceBound
 from .dataset import fingerprints, output_dir, read_json
 from .discovery_execution import bounded_map
@@ -180,6 +180,23 @@ def analyse(args, groups, spans, K, threshold, db):
     return stats
 
 
+def export_features(path, groups, families, analysis):
+    header = ["family", "locus", "kind", "feature", "pattern"]
+    if analysis is not None:
+        header += ["n_callable", "n_positive", "sites", "source_alleles"]
+
+    def rows():
+        for i, (pattern, labels) in enumerate(groups):
+            for f in labels:
+                row = [families[f.locus], *f, i]
+                if analysis is not None:
+                    row.extend((pattern.mask.bit_count(), pattern.bits.bit_count()))
+                    row.extend(("", "") if f.kind == "carriage" else analysis.sources[f.name])
+                yield row
+
+    write_gzip(path, header, sorted(rows()))
+
+
 def run(args):
     started = perf_counter()
     if args.min_cell_count < 1:
@@ -189,15 +206,20 @@ def run(args):
             args.bonferroni_tests is not None):
         raise ValueError("DBG cleaner requires intrinsic masks, dense fits, automatic family size "
                          "and exhaustive or bounded search without --memory-gb")
+    analysis = profiles.select(args.input, vars(args).pop("features", None))
     graph = read_json(args.input/"graph.json")
-    inputs = cleaner.inputs(args.input, graph)
-    samples, groups, spans = cleaner.load(args.input, args.min_maf, graph)
+    if analysis is None:
+        inputs = cleaner.inputs(args.input, graph)
+    else:
+        inputs = {name: digest(args.input/name) for name in cleaner.FILES}
+        inputs["analysis"] = profiles.fingerprints(analysis.folder)
+    samples, groups, spans = cleaner.load(args.input, args.min_maf, graph, analysis=analysis)
     families = {key: info["family"] for key, info in graph["loci"].items()}
     markers = len(graph.get("markers", {}))
     del graph
     counts = Counter(f.kind for _, labels in groups for f in labels)
-    print(f"[conditional] retained {counts['carriage']:,} carriage, {counts['allele']:,} "
-          f"alleles, {counts['marker']:,} markers", flush=True)
+    kinds = ("carriage", "snp", "profile") if analysis else ("carriage", "allele", "marker")
+    print("[conditional] retained " + ", ".join(f"{counts[k]:,} {k}" for k in kinds), flush=True)
     tree = build_tree_covariance(args.tree, samples)
     if tree.details["n_tree_tips"] != len(samples):
         raise ValueError("Tree tips must match graph samples exactly")
@@ -205,16 +227,16 @@ def run(args):
     threshold = args.alpha/max(1, family)
     settings = {k: v for k, v in vars(args).items() if k not in
                 ("input", "out", "tree", "resume", "threads")}
-    identity = dict(revision=1, dataset=inputs, tree=digest(args.tree), settings=settings,
+    if analysis is not None:
+        settings["features"] = "profiles"
+    identity = dict(revision=2 if analysis else 1, dataset=inputs, tree=digest(args.tree), settings=settings,
                     numpy=np.__version__, scipy=scipy.__version__,
-                    code=fingerprints("cleaner", "conditional", "glmm", "kinship", "bounded_loci"))
+                    code=fingerprints("cleaner", "conditional", "profiles", "glmm", "kinship", "bounded_loci"))
     with output_dir(args.out, "conditional", identity, args.resume), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
             stats = analyse(args, groups, spans, tree.K, threshold, db)
         features = args.out/"conditional_features.tsv.gz"
-        write_gzip(features, ["family", "locus", "kind", "feature", "pattern"],
-                   sorted((families[f.locus], *f, i) for i, (_, labels) in enumerate(groups)
-                          for f in labels))
+        export_features(features, groups, families, analysis)
         summary = dict(stats, samples=len(samples), retained_patterns=len(groups),
                        marker_catalogue_size=markers, retained_by_kind=dict(counts),
                        features_digest=digest(features), dataset=inputs["graph.json"],
@@ -223,6 +245,10 @@ def run(args):
                        retained_labels=sum(len(labels) for _, labels in groups),
                        bonferroni_tests=family, threshold=threshold if family else None,
                        elapsed_seconds=perf_counter()-started)
+        if analysis is not None:
+            summary.update(features="profiles", cleaner_maf=analysis.settings["maf"],
+                           cleaner_min_call_rate=analysis.settings["min_call_rate"],
+                           retained_sites=analysis.settings["counts"]["retained_sites"])
         atomic_json(args.out/"conditional_summary.json", summary)
         print("[conditional]", json.dumps(summary))
     return 0

@@ -50,6 +50,10 @@ if(meta.conditional){
   el("level").options[1].textContent="Feature pairs";
   el("metric").querySelector('[value="13"]').remove();
   el("ordering").textContent="Features are ordered by family, locus, kind and ID. Gaps use parent CDS spans. C means carriage and V means variant, in locus ID order. A test can have multiple feature labels.";
+  if(meta.profiles){
+    el("level").selectedIndex=1;
+    el("ordering").textContent+=" SNPs group sites with identical calls and masks. Profiles combine all retained sites in a locus. Positions are one-based alignment columns.";
+  }
 }
 const stack=[];
 let box=[0,0,W,H],pin=null,drag=null;
@@ -149,6 +153,17 @@ function unit(id){
   const l=data.loci[id],node=document.createElement("div");
   if(meta.conditional){
     node.textContent=family(id)+" · "+l.locus+" · "+l.kind+" · "+l.feature;
+    if(meta.profiles){
+      const counts=document.createElement("div");
+      counts.textContent=l.n_positive+" positive / "+l.n_callable+" callable";
+      node.append(counts);
+      if(l.sites){
+        const details=document.createElement("details"),summary=document.createElement("summary");
+        summary.textContent="Sites and full alleles";
+        details.append(summary,document.createTextNode(l.sites+" · "+l.source_alleles));
+        node.append(details);
+      }
+    }
     return node;
   }
   const seq=data.sequences[l.unitig];
@@ -169,6 +184,7 @@ function paginate(){
   for(const r of rows.slice(page*25,page*25+25)){
     const tr=table.insertRow();
     const values=el("level").selectedIndex?[unit(r[0]),unit(r[1]),r[2],meta.conditional?r[7]:r[3],r[4]]:r;
+    if(meta.conditional && el("level").selectedIndex)values.push(r[8]);
     for(const v of values)tr.insertCell().append(v);
   }
   el("page").textContent=rows.length?(page*25+1)+"–"+Math.min(rows.length,(page+1)*25)+" of "+rows.length:"No pairs";
@@ -187,6 +203,7 @@ function refresh(){
   const pairs=data.pairs.filter(r=>pin===null?r[5].some(inside):r[5].includes(pin));
   if(el("level").selectedIndex){
     headers=["Predictor","Response","β",meta.conditional?"Component":"Fit","Gap (bp)"];
+    if(meta.conditional)headers.push("Joint N");
     rows=pairs.sort((a,b)=>Math.abs(b[2])-Math.abs(a[2]));
   }else{
     headers=["Family A","Family B","Locus pairs","Distinct pattern pairs","Positive","Peak β (+)","Negative","Peak β (−)"];

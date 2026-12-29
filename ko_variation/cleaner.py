@@ -17,7 +17,7 @@ def graph_folder(folder):
         return None
     for path in (folder, folder/"graph"):
         if (path/"graph.json").is_file():
-            return path
+            return path.absolute()
     return None
 
 
@@ -48,7 +48,12 @@ def matrix(folder, name, samples, expected):
     return rows
 
 
-def load(folder, maf, graph=None):
+def retained(bits, mask, maf):
+    minor = min(bits.bit_count(), (mask ^ bits).bit_count())
+    return minor > 0 and minor / mask.bit_count() >= maf
+
+
+def load(folder, maf, graph=None, *, analysis=None):
     g = read_json(folder/"graph.json") if graph is None else graph
     samples = g["samples"]
     if (g["schema"] != "dbg-cleaner-1" or len(samples) < 4 or
@@ -63,15 +68,13 @@ def load(folder, maf, graph=None):
             return matrix(folder, name, samples, markers)
         return {}
 
-    callable_m = optional_matrix("marker_callable")
     groups = defaultdict(list)
 
     def add(locus, kind, name, bits, mask):
         if locus not in loci or (kind != "carriage" and (bits | mask) & ~carriage[locus]):
             raise ValueError(f"{name}: inconsistent parent carriage")
         bits &= mask
-        minor = min(bits.bit_count(), (mask ^ bits).bit_count())
-        if minor and minor / mask.bit_count() >= maf:
+        if retained(bits, mask, maf):
             groups[Pattern(kind != "carriage", mask, bits)].append(Feature(locus, kind, name))
 
     index = {s: i for i, s in enumerate(samples)}
@@ -92,16 +95,21 @@ def load(folder, maf, graph=None):
         if locus not in loci or seen[locus] & bits & callable_a[locus]:
             raise ValueError(f"{name}: invalid or conflicting allele")
         seen[locus] |= bits
-        add(locus, "allele", name, bits, callable_a[locus])
+        if analysis is None:
+            add(locus, "allele", name, bits, callable_a[locus])
     if any(mask & ~seen[locus] for locus, mask in callable_a.items()):
         raise ValueError("Missing allele in callable sample")
-    for name, bits in optional_matrix("markers").items():
-        marker = markers[name]
-        locus = marker["locus"]
-        if (locus not in loci or callable_m[name] & ~callable_a[locus] or
-                any(a not in alleles or alleles[a]["locus"] != locus for a in marker["alleles"])):
-            raise ValueError(f"{name}: invalid marker parent or mask")
-        add(locus, "marker", name, bits, callable_m[name])
+    if analysis is not None:
+        analysis.add_variants(g, callable_a, allele_calls, maf, add)
+    else:
+        callable_m = optional_matrix("marker_callable")
+        for name, bits in optional_matrix("markers").items():
+            marker = markers[name]
+            locus = marker["locus"]
+            if (locus not in loci or callable_m[name] & ~callable_a[locus] or
+                    any(a not in alleles or alleles[a]["locus"] != locus for a in marker["alleles"])):
+                raise ValueError(f"{name}: invalid marker parent or mask")
+            add(locus, "marker", name, bits, callable_m[name])
 
     spans = defaultdict(list)
     path_calls = dict.fromkeys(alleles, 0)

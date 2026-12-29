@@ -7,21 +7,22 @@ causality or biological epistasis.
 ## DBG cleaner workflow
 
 For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
-and a matching rooted tree. The default tests locus carriage and full coding
-alleles. It requires no Tool 1 reconstruction, unitig catalogue, Cuttlefish,
+and a matching rooted tree. With DBG cleaner 0.2.1, KOVAR tests locus
+carriage, SNP patterns and filtered allele profiles (Option C).
+It requires no Tool 1 reconstruction, unitig catalogue, Cuttlefish,
 `gfa1_parser` or optional Python extras. Install DBG cleaner separately to
 build the graph. Existing marker-enabled graphs remain supported.
 
 ```sh
 python -m pip install -e .
-kovar-calculate --input cleaner-run --tree rooted.nwk --out results --mode production
+kovar-calculate --features profiles --input cleaner-run --tree rooted.nwk --out results --mode production
 kovar-visualise --input cleaner-run --results results --out view
 ```
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`.
-This experimental workflow has separate results and checkpoints. See the
-[matched marker comparison](benchmarks/README.md#optional-markers) before
-choosing features.
+The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
+run with an analysis directory. Older graph-only datasets retain the
+full-allele workflow and checkpoint format.
 
 ## Legacy unitig workflow
 

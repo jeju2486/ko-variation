@@ -7,10 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- [Conditional calculation and visualisation](docs/conditional.md) accept
-  DBG cleaner 0.1.2 runner or graph directories directly. Default to carriage
-  and full coding alleles. Tool 1 remains for legacy datasets. Cuttlefish
-  and gfa1_parser are unnecessary for the new workflow. Optional markers
+- [Option C](docs/conditional.md) targets DBG cleaner 0.2.1 runs. Use
+  carriage, retained SNP patterns and observed complete profiles with
+  separate revision 2 conditional checkpoints. The compact runner requires
+  an analysis directory. Graph-only runs retain revision 1. Option C
+  performance, recovery and calibration have not been evaluated.
+- Historical DBG cleaner 0.1.2 results used carriage and full coding
+  alleles. Tool 1 remains available for legacy datasets. Optional markers
   recovered a shared signal lost after splitting exact alleles in a
   [matched synthetic comparison](benchmarks/README.md#optional-markers).
   The [original pilot](benchmarks/README.md#conditional-tool-2-pilot) recovered all
