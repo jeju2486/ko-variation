@@ -104,8 +104,8 @@ def render(args, n, summary, annotations, features=None):
         raise ValueError("View products already exist. Choose another output directory.")
     if features is not None and summary.get("features") == "profiles":
         from .profile_view import ProfileMap
-        view = ProfileMap(args, features)
-        n = len(view.order)
+        view = ProfileMap(args, features, summary["dataset"])
+        n = max(1, len(view.order))
     rows, cols = region(args.region, n)
     if view:
         rows, cols = view.span(rows), view.span(cols)
@@ -276,7 +276,10 @@ def main(argv=None):
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
-    p.add_argument("--reference", help="Option C sample ID for both axes (default: most single-copy loci)")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--reference", help="Use a graph sample ID instead of the DBG cleaner projection")
+    source.add_argument("--reference-preview", type=Path,
+                        help="Require a projected DBG cleaner HTML (default: auto-detect overview.html)")
     p.add_argument("--region", help="Zero-based rows,columns (Option C reference-order ranks), e.g. 0:300,500:900 (ends excluded)")
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
@@ -296,8 +299,8 @@ def main(argv=None):
         if args.index:
             p.error("--index is only available for legacy results")
         summary = read_json(args.results/"conditional_summary.json")
-        if args.reference is not None and summary.get("features") != "profiles":
-            p.error("--reference requires a DBG cleaner profile calculation")
+        if (args.reference is not None or args.reference_preview) and summary.get("features") != "profiles":
+            p.error("Reference options require a DBG cleaner profile calculation")
         if "features_digest" not in summary:
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
@@ -320,8 +323,8 @@ def main(argv=None):
         else:
             render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
         return 0
-    if args.refresh or args.reference is not None:
-        p.error("--refresh and --reference require a DBG cleaner profile calculation")
+    if args.refresh or args.reference is not None or args.reference_preview:
+        p.error("--refresh and reference options require a DBG cleaner profile calculation")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] not in (dataset_key(info), digest(args.input/"manifest.json")):

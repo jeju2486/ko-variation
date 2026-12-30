@@ -7,7 +7,7 @@ causality or biological epistasis.
 ## DBG cleaner workflow
 
 For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
-and a matching rooted tree. With DBG cleaner 0.4.0, KOVAR tests locus
+and a matching rooted tree. With DBG cleaner 0.4 or 0.5, KOVAR tests locus
 carriage, SNP patterns and filtered allele profiles (Option C).
 It requires no KOVAR reconstruction, unitig catalogue, Cuttlefish,
 `gfa1_parser` or optional Python extras. Install DBG cleaner separately to
@@ -26,8 +26,10 @@ kovar-visualise --input cleaner-run --results results --out view
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`
 for the interactive reference map and `view/paper.svg` for the six-panel
-vector figure. Both use Mb and mark inferred positions. Choose a sample
-with `--reference SAMPLE_ID` or let Tool 2 select one automatically.
+vector figure. Both use Mb and mark inferred positions. Tool 2 reads the
+DBG cleaner 0.5 chromosome projection in `overview.html` when present.
+Otherwise it selects a graph sample. Override with `--reference SAMPLE_ID`
+or require a projected HTML file with `--reference-preview PATH`.
 To [refresh only the figures](docs/conditional.md#offline-matrix) from
 completed Option C results, run just the last command with `--refresh`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
@@ -35,6 +37,8 @@ run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.
 Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading-progress)
 during a run. Use `--view-only` to update the figures without running Tool 1.
+Set `DBG_PREVIEW` to supply a separate preview for the same graph or
+`REFERENCE` to choose a sample.
 Dense nulls remain the default. The [optional tree solver](docs/conditional.md#choosing-a-null-backend)
 uses `NULL_BACKEND=tree` and a separate calculation directory.
 Older graph-only datasets retain the

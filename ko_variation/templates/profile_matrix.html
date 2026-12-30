@@ -104,6 +104,11 @@ const {meta:m,order,features}=data;
 const $=id=>document.getElementById(id), put=(id,s)=>$(id).textContent=s;
 const fmt=n=>n.toLocaleString("en-US"), signed=b=>(b>0?"+":"")+Number(b.toPrecision(4));
 const cut=m.segments, axis=m.length_bp, all=[...m.rows,...m.columns];
+const projected=Boolean(m.preview_sha256);
+const symbol=p=>p.method==="near"?"▲ ":p.inferred?"○ ":"";
+const markKey=projected?"Peak endpoints · ○ Between two anchors · ▲ At one anchor":
+  "Open circles mark inferred interval midpoints.";
+const sourceKey=projected?"DBG cleaner · "+fmt(axis)+" bp":"Sample assembly · "+fmt(cut.length+1)+" contig"+(cut.length?"s":"");
 const plot=$("plot"), base=document.createElement("canvas");
 const colour=m.palette, labels={carriage:"Carriage",profile:"Profile",snp:"SNP"};
 const fallback="#506473", ink="#193344", active="#007567";
@@ -129,13 +134,14 @@ function short(f){
 }
 function interval(p){
   if(!p)return "Unplaced";
+  if(p.method==="near")return "Near "+p.anchor+" · anchor at "+fmt(p.bp)+" bp";
   const range=fmt(p.start)+(p.start>p.end?" ↷ ":"–")+fmt(p.end)+" bp";
-  return p.contig+" · "+(p.inferred?"Inferred between anchors ":"Reference CDS ")+range;
+  return p.contig+" · "+(p.inferred?"Between anchors ":p.strand?"Exact CDS ("+p.strand+") ":"Reference CDS ")+range;
 }
 function explain(f){
   const p=order[f.rank];
   return [f.family,f.locus,labels[f.kind]+" "+f.feature,interval(p),
-    p?.inferred&&"Flanks  "+p.left+" / "+p.right,
+    p?.left&&"Flanks  "+p.left+" / "+p.right,
     f.sites&&"Alignment sites  "+f.sites,
     f.n_callable&&"Callable  "+f.n_callable+"   Positive  "+f.n_positive,
     f.source_alleles&&"Source alleles  "+f.source_alleles].filter(Boolean).join("\n");
@@ -143,12 +149,14 @@ function explain(f){
 for(const [i,name] of m.layers.entries())$("layer").add(new Option(name,i));
 $("placement").options[1].text="Unplaced ("+fmt(m.unplaced)+")";
 $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
-put("reference","Reference · "+m.reference+" · "+fmt(cut.length+1)+" contig"+(cut.length?"s":"")+
-  " · ≈ inferred interval midpoint");
+put("reference",m.reference+" · "+sourceKey+(projected?
+  " · "+fmt(m.methods.exact||0)+" exact · ○ "+fmt(m.methods.between||0)+" between anchors · ▲ "+fmt(m.methods.near||0)+" one-sided":
+  " · ○ inferred interval midpoint"));
 put("notes","Only successful distal refits are shown. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
   "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
-  "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. "+
-  "An open marker denotes an inferred position. Local coordinates are one-based. ↷ crosses a circular origin. "+
+  (projected?"The axes and ring follow the DBG cleaner chromosome. A filled dot marks an exact match. An open circle marks an estimate between flanks. A triangle uses the anchor position only. Neighbours follow display order. ":
+  "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. An open marker denotes an inferred position. ")+
+  "Local coordinates are one-based. ↷ crosses a circular origin. "+
   fmt(m.unplaced_loci)+" loci lack a unique position. Failed effect labels in view: "+fmt(m.failed)+
   " mapped, "+fmt(m.failed_unplaced)+" unplaced.");
 if(!m.fits&&m.unplaced)$("placement").value="off";
@@ -163,20 +171,22 @@ function track(id,rank){
     return;
   }
   const p=order[rank];
-  const name=element("b",title+(p.inferred?"≈ ":"")+((p.offset+p.bp)/1e6).toFixed(5)+" Mb");
+  const name=element("b",title+symbol(p)+(p.method==="near"?"near ":"")+((p.offset+p.bp)/1e6).toFixed(5)+" Mb");
   name.title=p.family+" · "+p.locus;
   const slots=element("div",undefined,"slots");
   for(let i=rank-4;i<=rank+4;i++){
-    const other=order[i];
+    const other=order[projected&&order.length>=9?(i+order.length)%order.length:i];
     if(other?.contig!==p.contig){slots.append(element("span", "" ,"slot"));continue}
-    const e=element("span",(other.inferred?"≈ ":"")+other.family,"slot"+(i===rank?" focus":""));
+    const e=element("span",symbol(other)+other.family,"slot"+(i===rank?" focus":""));
     e.title=other.family+" · "+other.locus+" · "+interval(other);
     slots.append(e);
   }
   row.append(name,slots,element("small",interval(p)));
 }
 function point(position,radius){
-  const angle=2*Math.PI*position/axis-Math.PI/2;
+  // Match the 23-degree opening at the chromosome origin in DBG cleaner.
+  const notch=projected?23/360:0;
+  const angle=2*Math.PI*(notch/2+(1-notch)*position/axis)-Math.PI/2;
   return [70+radius*Math.cos(angle),70+radius*Math.sin(angle)];
 }
 function ringBase(){
@@ -184,7 +194,7 @@ function ringBase(){
   const stops=[0,...cut,axis];
   let paths="";
   for(let i=1;i<stops.length;i++){
-    const a=stops[i-1],b=stops[i],gap=Math.min(.14*(b-a),axis*.005);
+    const a=stops[i-1],b=stops[i],gap=projected?0:Math.min(.14*(b-a),axis*.005);
     paths+="M"+point(a+gap,49)+"A49 49 0 "+(b-a-2*gap>axis/2?1:0)+" 1 "+point(b-gap,49);
   }
   return '<path d="'+paths+'" fill="none" stroke="#9db1c1" stroke-width="7"/>';
@@ -193,13 +203,15 @@ const ring=ringBase();
 function locationAt(x,y){
   track("x",x);track("y",y);
   let markers="";
-  const center=r=>order[r].offset+order[r].bp-.5;
+  const center=r=>order[r].centre??(order[r].offset+order[r].bp-.5);
   if(x>=0&&y>=0)markers='<path d="M'+point(center(x),49)+' Q70 70 '+point(center(y),49)+'" stroke="'+active+'" fill="none" stroke-width="2"/>';
   for(const [name,r] of [["X",x],["Y",y]]){
     if(!(r>=0))continue;
     const [cx,cy]=point(center(r),49),[tx,ty]=point(center(r),name==="X"?63:34);
-    markers+='<circle cx="'+cx+'" cy="'+cy+'" r="4.5" stroke="'+active+'" stroke-width="2" fill="'+(order[r].inferred?"white":active)+'"/>'+
-      '<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" fill="'+active+'">'+name+'</text>';
+    markers+=order[r].method==="near"?
+      '<path d="M'+cx+' '+(cy-6)+'l6 11h-12z" fill="'+active+'" stroke="white"/>':
+      '<circle cx="'+cx+'" cy="'+cy+'" r="4.5" stroke="'+active+'" stroke-width="2" fill="'+(order[r].inferred?"white":active)+'"/>';
+    markers+='<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" fill="'+active+'">'+name+'</text>';
   }
   $("ring").innerHTML=ring+markers;
 }
@@ -272,7 +284,8 @@ function build(){
     "Peak-only view. Counts include all labels behind the visible peaks. Search, zoom and details cover the strongest fit per layer, cell and sign. Increase --detail-limit for every pair."):
     "");
   put("key",(r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β. ":"Red +β · Blue −β. ")+
-    "Largest |β| per sign in each cell. Dashed lines separate contigs. Top and right ticks mark inferred positions. Blank cells have no displayed estimate.");
+    "Largest |β| per sign in each cell. "+(cut.length?"Dashed lines separate contigs. ":"")+
+    "Blank cells have no displayed estimate. Top and right margins · "+markKey);
   $("families").hidden=partial||!items.length;
   if($("families").open&&!$("families").hidden)families();
   describe(selected);
@@ -351,8 +364,8 @@ function draw(){
   for(const group of cells.values()){
     const p=group[0],other=group.find(t=>(t.beta<0)!==(p.beta<0));
     for(const fit of [p,other]){
-      if(fit&&order[fit.xr].inferred)xMarks.add(fit.x);
-      if(fit&&order[fit.yr].inferred)yMarks.add(fit.y);
+      if(fit&&order[fit.xr].inferred)xMarks.add(fit.xr);
+      if(fit&&order[fit.yr].inferred)yMarks.add(fit.yr);
     }
     const x=edge+p.j*dx,y=edge+p.i*dy;
     const w=dx>6?dx-.75:dx,h=dy>6?dy-.75:dy;
@@ -363,9 +376,20 @@ function draw(){
       c.lineTo(x+w,y+h);c.fill();
     }
   }
-  c.fillStyle=ink;
-  for(const x of xMarks)c.fillRect(edge+side*(x+.5-c0)/(c1-c0)-.7,edge-6,1.4,6);
-  for(const y of yMarks)c.fillRect(edge+side,edge+side*(y+.5-r0)/(r1-r0)-.7,6,1.4);
+  function mark(rank,vertical){
+    const p=order[rank],bp=p.offset+p.bp-.5;
+    const x=vertical?edge+side+4:edge+side*(bp-c0)/(c1-c0);
+    const y=vertical?edge+side*(bp-r0)/(r1-r0):edge-3.5;
+    c.beginPath();
+    if(p.method==="near"){
+      c.moveTo(x,y-3);c.lineTo(x+3,y+2);c.lineTo(x-3,y+2);c.closePath();c.fill();
+    }else{
+      c.arc(x,y,2.1,0,Math.PI*2);c.stroke();
+    }
+  }
+  c.fillStyle=c.strokeStyle=ink;
+  for(const rank of xMarks)mark(rank,false);
+  for(const rank of yMarks)mark(rank,true);
   overlay();
 }
 function overlay(){
@@ -471,8 +495,8 @@ $("save").onclick=()=>{
   colour.forEach((rgb,i)=>bar.addColorStop(i/2,rgb));
   c.fillStyle=bar;c.fillRect(72,y+25,200,14);
   c.fillStyle=ink;c.fillText("≤−4",20,y+40);c.fillText("≥+4",285,y+40);
-  c.fillText("Top and right ticks mark inferred positions.",20,y+78,image.width-40);
-  c.fillText("Dashed lines separate reference contigs.",20,y+105,image.width-40);
+  c.fillText("Top and right margins · "+markKey,20,y+78,image.width-40);
+  c.fillText(sourceKey+(cut.length?" · Dashed lines separate contigs.":""),20,y+105,image.width-40);
   const link=element("a");link.download="kovar-map.png";link.href=image.toDataURL();link.click();
 };
 build();

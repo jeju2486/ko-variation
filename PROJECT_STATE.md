@@ -18,10 +18,11 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   them. The legacy unitig workflow retains its historical numbering.
   The runner's read-only `--progress` reports committed conditional work
   including null fits per response. No matched 0.9.6 timing is available.
-- Option C Tool 2 uses one reference assembly in Mb for the linked map
-  and six-panel SVG. Mark inferred anchor interval midpoints separately.
-  Unplaced pairs remain accessible. Set `REFERENCE` or use the automatic
-  choice by single-copy locus coverage. The runner's `--view-only` mode
+- Option C Tool 2 uses the DBG cleaner 0.5 chromosome projection from
+  `overview.html` or `DBG_PREVIEW` for both Mb axes, the ring and paper SVG.
+  Preserve exact, between-anchor and one-sided placements separately.
+  Unplaced pairs remain accessible. A sample override (`REFERENCE`) or
+  missing projection uses the sample map. The runner's `--view-only` mode
   updates completed views without Tool 1 or a tree. Statistical settings
   and checkpoint compatibility are unchanged. Production rendering remains unevaluated.
 - The Option C Bash runner starts fresh by default with stable `results/`,

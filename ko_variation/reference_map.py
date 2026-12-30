@@ -1,8 +1,9 @@
 """Display coordinates on a single named assembly. Never used for distance tests."""
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import json
 
-from .dataset import read_json
+from .dataset import digest, read_json
 
 
 @dataclass(frozen=True)
@@ -11,11 +12,18 @@ class Position:
     contig: str
     offset: int
     bp: int
-    start: int
-    end: int
-    inferred: bool = False
+    start: int | None
+    end: int | None
+    method: str = "reference"
     left: str = ""
     right: str = ""
+    anchor: str = ""
+    strand: str = ""
+    centre: float | None = None
+
+    @property
+    def inferred(self):
+        return self.method in ("between", "near", "midpoint")
 
     @property
     def coordinate(self):
@@ -73,7 +81,82 @@ def _intervals(graph, reference, missing, reference_genes):
             yield key, (reference_genes[left], reference_genes[right])
 
 
-def reference_map(folder, requested):
+def _projection(data):
+    """Preserve DBG cleaner's circular centres, including non-midpoint estimates."""
+    ref = data["reference"]
+    name, size, mapped = ref["name"], ref["length"], ref["positions"]
+    families = {key: info["family"] for key, info in data["loci"].items()}
+    ambiguous = set(ref["ambiguous"])
+    if (not isinstance(name, str) or not name or not isinstance(size, int) or size <= 0
+            or (mapped.keys() | ambiguous) - families.keys() or ambiguous.intersection(mapped)):
+        raise ValueError("Invalid DBG cleaner reference or locus set")
+    for row in mapped.values():
+        if not 0 <= row["centre"] < size:
+            raise ValueError("Reference centre outside chromosome")
+
+    def flank(key):
+        if key not in mapped or mapped[key]["method"] != "exact":
+            raise ValueError(f"Missing exact reference anchor {key}")
+        return int(mapped[key]["centre"])+1
+
+    positions = {}
+    for key, row in mapped.items():
+        method, centre = row["method"], row["centre"]
+        bp = int(centre)+1
+        if method == "exact":
+            start, end = row["start"], row["end"]
+            if not (1 <= start <= size and 1 <= end <= size and row["strand"] in ("+", "-")):
+                raise ValueError(f"Invalid reference span for {key}")
+            p = Position(name, 0, bp, start, end, method, strand=row["strand"], centre=centre)
+        elif method == "between":
+            left, right = row["left"], row["right"]
+            p = Position(name, 0, bp, flank(left), flank(right), method, left, right, centre=centre)
+        elif method == "near":
+            anchor = row["anchor"]
+            if bp != flank(anchor):
+                raise ValueError(f"One-sided placement disagrees with anchor for {key}")
+            p = Position(name, 0, bp, None, None, method, anchor=anchor, centre=centre)
+        else:
+            raise ValueError(f"Unknown DBG cleaner placement method {method!r}")
+        positions[key] = p
+    contigs = {name: dict(offset=0, length=size, circular=True)}
+    return name, contigs, families, positions, ambiguous
+
+
+def reference_map(folder, requested, preview, dataset):
+    """Read only the embedded JSON. Never load scripts or run the preview."""
+    path = preview or folder.parent/"overview.html"
+    if requested is None and (preview is not None or path.is_file()):
+        marker = "const graph="
+        with path.open(encoding="utf8") as stream:
+            line = next((s for s in stream if s.startswith(marker+"{")), None)
+        data = json.JSONDecoder().raw_decode(line, len(marker))[0] if line else {}
+        del line
+        if data.get("reference") is not None:
+            if data.get("schema") != "dbg-cleaner-1":
+                raise ValueError(f"Unsupported DBG cleaner preview schema in {path}")
+            sha = digest(path)
+            receipt = path.parent/".dbg-cleaner.json"
+            stages = read_json(receipt)["stages"] if receipt.is_file() else {}
+            recorded = stages.get("preview", {}).get("files", {}).get(path.name)
+            if recorded:
+                if recorded != sha or stages["graph"]["files"]["graph/graph.json"] != dataset:
+                    raise ValueError(f"Reference preview or graph disagrees with receipt in {path.parent}")
+            else:
+                # Standalone previews have no receipt. Check the full sample and locus sets.
+                graph = read_json(folder/"graph.json")
+                expected = {k: (v["family"], len(v["copies"])) for k, v in graph["loci"].items()}
+                observed = {k: (v["family"], v["count"]) for k, v in data["loci"].items()}
+                if graph["samples"] != data["samples"] or expected != observed:
+                    raise ValueError(f"Reference preview does not match graph in {folder}")
+            return _projection(data), sha
+        if preview is not None:
+            raise ValueError(f"No DBG cleaner reference projection in {path}")
+        del data
+    return _sample_map(folder, requested), None
+
+
+def _sample_map(folder, requested):
     graph = read_json(folder/"graph.json")
     reference = _choose(graph, requested)
     families = {key: info["family"] for key, info in graph["loci"].items()}
@@ -114,5 +197,5 @@ def reference_map(folder, requested):
         length = contig["length"]
         span = (b.bp-a.bp) % length
         midpoint = (a.bp-1+span//2) % length + 1
-        positions[key] = Position(a.contig, a.offset, midpoint, a.bp, b.bp, True, left, right)
+        positions[key] = Position(a.contig, a.offset, midpoint, a.bp, b.bp, "midpoint", left, right)
     return reference, contigs, families, positions, ambiguous

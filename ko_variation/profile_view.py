@@ -33,10 +33,13 @@ class Pair(NamedTuple):
 
 
 class ProfileMap:
-    def __init__(self, args, features):
+    def __init__(self, args, features, dataset):
         self.out, self.limit, self.features = args.out, args.detail_limit, features
-        self.reference, self.contigs, self.families, self.positions, self.ambiguous = reference_map(
-            graph_folder(args.input), args.reference)
+        mapping, self.preview_sha = reference_map(
+            graph_folder(args.input), args.reference, args.reference_preview, dataset)
+        self.reference, self.contigs, self.families, self.positions, self.ambiguous = mapping
+        self.source = "DBG cleaner" if self.preview_sha else "graph sample"
+        self.methods = Counter(p.method for p in self.positions.values())
         self.length = sum(c["length"] for c in self.contigs.values())
         self.order = sorted(self.positions, key=lambda k: (self.positions[k].coordinate, k))
         self.ranks = {key: i for i, key in enumerate(self.order)}
@@ -45,8 +48,9 @@ class ProfileMap:
         self.peaks, self.counts = {}, Counter()
         self.details, self.off_axis = [], []
         self.unplaced = self.failed_off_axis = 0
-        print(f"[visualise] reference {self.reference} · {len(self.contigs):,} contigs · "
-              f"{sum(p.inferred for p in self.positions.values()):,} inferred loci")
+        print(f"[visualise] {self.source} · {self.reference} · {self.length:,} bp · "
+              + " · ".join(f"{n:,} {k}" for k, n in sorted(self.methods.items()))
+              + f" · {len(self.families)-len(self.order):,} off map")
 
     def span(self, ranks):
         """Map a rank selection to a bp window, keeping loci tied at either edge."""
@@ -103,16 +107,19 @@ class ProfileMap:
         for i, key in enumerate(self.order):
             p = self.positions[key]
             yield (i, key, self.families[key], "inferred" if p.inferred else "reference",
-                   self.reference, p.contig, p.bp, p.coordinate+1, p.start, p.end, p.left, p.right)
+                   self.reference, p.contig, p.bp, p.coordinate+1, p.start, p.end, p.left, p.right,
+                   p.method, p.anchor, p.strand, p.centre)
         for key in sorted(self.families.keys()-self.ranks.keys()):
             status = "ambiguous" if key in self.ambiguous else "unplaced"
-            yield (None, key, self.families[key], status, self.reference, *([None]*7))
+            yield (None, key, self.families[key], status, self.reference, *([None]*11))
 
     def write(self, meta):
-        order = [dict(locus=k, family=self.families[k], **vars(self.positions[k])) for k in self.order]
+        order = [dict(locus=k, family=self.families[k], inferred=self.positions[k].inferred,
+                      **vars(self.positions[k])) for k in self.order]
         write_gzip(self.out/"locus_order.tsv.gz",
                    ["rank", "locus", "family", "status", "reference", "contig", "contig_bp",
-                    "display_bp", "start_bp", "end_bp", "left_locus", "right_locus"], self.order_rows())
+                    "display_bp", "start_bp", "end_bp", "left_locus", "right_locus",
+                    "method", "anchor_locus", "strand", "reference_centre_0based"], self.order_rows())
         full = self.details is not None
         pairs = self.details if full else list(self.peaks.values())
         wanted = {i for group in (pairs, self.off_axis) for pair in group for i in pair[:2]}
@@ -125,6 +132,7 @@ class ProfileMap:
                 f.pop("sites", None)
         cuts = [c["offset"] for c in self.contigs.values() if c["offset"]]
         meta.update(profiles=True, reference=self.reference, contigs=self.contigs,
+                    coordinate_source=self.source, preview_sha256=self.preview_sha, methods=self.methods,
                     length_bp=self.length, coordinate_unit="bp", placed_loci=len(order),
                     inferred_loci=sum(p.inferred for p in self.positions.values()),
                     unplaced_loci=len(self.families)-len(order), unplaced=self.unplaced,
@@ -180,10 +188,14 @@ def paper(path, meta, peaks, features, order):
                 pos = size*(cut-span[0])/n
                 d = f"M0 {pos:g}h{length}" if vertical else f"M{pos:g} {size}v-{length}"
                 emit(f'<path d="{d}" stroke="#9eacb8" stroke-width=".4" stroke-dasharray="2 2"/>')
-            for bp in sorted(inferred):
+            for bp, method in sorted(inferred):
                 pos = size*(bp+.5-span[0])/n
-                d = f"M{size} {pos:g}h3" if vertical else f"M{pos:g} 0v-3"
-                emit(f'<path d="{d}" stroke="#193344" stroke-width=".6"/>')
+                x, y = (size+2.7, pos) if vertical else (pos, -2.7)
+                if method == "near":
+                    emit(f'<path d="M{x:g} {y-2:g}l2 3.5h-4z"/>')
+                else:
+                    emit(f'<circle cx="{x:g}" cy="{y:g}" r="1.5" fill="white" '
+                         'stroke="#193344" stroke-width=".7"/>')
 
         emit('<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="148mm" '
              'viewBox="0 0 540 444" font-family="Arial, sans-serif" fill="#193344">')
@@ -196,8 +208,9 @@ def paper(path, meta, peaks, features, order):
             panels[layer].setdefault(-level if negative else level, []).append((i, j))
             endpoints = sorted((features[u] for u in pair[:2]), key=lambda f: f["rank"], reverse=negative)
             for ticks, f in zip(marks[layer], endpoints):
-                if order[f["rank"]]["inferred"]:
-                    ticks.add(f["coordinate"])
+                placement = order[f["rank"]]
+                if placement["inferred"]:
+                    ticks.add((f["coordinate"], placement["method"]))
         for index, name in enumerate(LAYERS):
             emit(f'<g transform="translate({44+167*(index%3)} {22+175*(index//3)})">')
             text(-2, -7, chr(65+index), 11, weight=700)
@@ -233,11 +246,20 @@ def paper(path, meta, peaks, features, order):
         else:
             text(201, 382, "Regional view")
             text(201, 395, "Red  +β     Blue  −β")
-        text(201, 408, "Dashed lines       Contig breaks")
+        if meta["segments"]:
+            text(201, 408, "Dashed lines       Contig breaks")
         text(367, 382, "Largest |β| per sign and cell", weight=700)
         text(367, 395, f'Minimum gap &gt; {int(meta["distal_bp"]):,} bp')
         text(367, 408, f'{meta["unplaced"]:,} unplaced labels excluded')
         reference = escape(str(meta["reference"]))
-        text(34, 423, f'Reference   {reference}   ·   {len(meta["contigs"]):,} contig(s) in descending length order', 7.5)
-        text(34, 435, "Ticks on top and right mark inferred interval midpoints. Blank cells have no displayed estimate.", 7.5)
+        if meta["preview_sha256"]:
+            counts = meta["methods"]
+            detail = (f'{meta["length_bp"]:,} bp   ·   {counts["exact"]:,} exact   ·   '
+                      f'{counts["between"]:,} between anchors   ·   {counts["near"]:,} one-sided')
+            legend = "Peak positions on top and right   ○ Between two anchors     ▲ At one anchor     Exact matches have no margin mark."
+        else:
+            detail = f'{len(meta["contigs"]):,} contig(s) in descending length order'
+            legend = "Open circles on top and right mark inferred interval midpoints. Blank cells have no displayed estimate."
+        text(34, 423, f'{meta["coordinate_source"]}   ·   {reference}   ·   {detail}', 7.5)
+        text(34, 435, legend, 7.5)
         emit('</svg>')

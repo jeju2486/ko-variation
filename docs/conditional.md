@@ -302,11 +302,27 @@ python -m ko_variation.visualise --input cleaner-output \
 The compact equivalent is `bash examples/run_kovar.sh mydataset --view-only`.
 It skips tree preparation and Tool 1, and leaves the calculation log alone.
 Set `DBG_RUN`, `OUT` and `RESULTS` as needed to select the original files.
-To use a specific reference, pass `--reference SAMPLE_ID` to the Python
-command or set `REFERENCE=SAMPLE_ID` for the Bash runner. The ID must
-match a sample in the original graph. Without an override, Tool 2 selects
-the sample with the most single-copy loci, breaking ties by fewer contigs
-and then sample ID. Record the reference when comparing runs.
+Tool 2 automatically reads the chromosome projection embedded in the
+selected DBG cleaner run's `overview.html` when present. DBG cleaner 0.5
+creates this projection with its own `--reference` option. To require a
+specific preview for the same graph, use `--reference-preview PATH` or
+
+```sh
+DBG_PREVIEW=/path/to/reference.html bash examples/run_kovar.sh mydataset --view-only
+```
+
+KOVAR reads JSON without executing page scripts. For a recorded preview
+it checks the HTML and graph hashes against the DBG cleaner receipt.
+For standalone previews it checks sample order, locus IDs, families and
+carrier counts. These checks cannot establish byte-for-byte graph identity.
+An explicit preview must contain a projection. Keep the original calculation
+inputs unchanged. Set `DBG_RUN` and `RESULTS` if the original directories
+are no longer the runner defaults.
+
+Without a projection, Tool 2 selects the sample with the most single-copy
+loci, breaking ties by fewer contigs and then sample ID. To force a sample
+even when a projection exists, use KOVAR's `--reference SAMPLE_ID` or
+`REFERENCE=SAMPLE_ID` instead of a preview override.
 
 **Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
 one of six layers, search by family, locus or feature, and drag to zoom.
@@ -328,8 +344,21 @@ are drawn as separate triangles. Colours saturate at ±4. Exact coefficients
 remain available in the results. Blank cells have no displayed estimate.
 Panels can differ in callable samples and can share tests.
 
-**Coordinates.** Both axes and the ring use the same reference assembly.
-The display concatenates contigs by decreasing length, then name, with
+**Chromosome coordinates.** Both axes, the linked ring and all six panels
+use the same chromosome and length. Carriage, SNP and profile labels inherit
+the parent locus position. The ring follows DBG cleaner's orientation and
+origin. Markers in the top and right margins describe displayed peak endpoints.
+
+- Exact matches use the CDS centre and a filled ring marker.
+- An open circle marks DBG cleaner's interpolated position between two
+  exact anchors. The details show the bounding interval.
+- A triangle marks a one-sided hint at the sole anchor's position. The
+  locus has no known span there. Several loci may share a point.
+- Unsupported or ambiguous loci stay off the axes. Tool 2 never fills
+  missing chromosome positions from another assembly. The minimum physical
+  gap and association estimates always come from the saved calculation.
+
+**Sample coordinates.** The display concatenates contigs by decreasing length, then name, with
 dashed breaks. Mb coordinates are cumulative. Local coordinates in the
 linked tracks and feature details refer to the named contig. A break does
 not establish physical adjacency, and the ring does not imply circularity.
@@ -342,8 +371,8 @@ not establish physical adjacency, and the ring does not imply circularity.
   The junction must have support from at least two isolates and a strict
   majority at both anchor ends. An explicitly circular contig permits an
   interval across its origin. Alternative loci can share a display point.
-- Ticks above and to the right of each matrix mark inferred positions of
-  displayed peaks. The interactive view uses ≈ and an open ring marker
+- Open circles above and to the right of each matrix mark inferred positions of
+  displayed peaks. The interactive view uses an open ring marker
   and shows the bounding interval. No inferred position enters the fitted
   association or the minimum gap calculation.
 - Multiple reference copies, conflicting intervals and unsupported placements
@@ -351,8 +380,11 @@ not establish physical adjacency, and the ring does not imply circularity.
   distal labels with either endpoint off the map, regardless of zoom or region.
 
 `locus_order.tsv.gz` reports one-based contig and cumulative positions,
-placement status and the source interval. Start and end give the CDS span
-for reference loci and the two anchor centres for inferred loci. Use
+placement status, method, anchors, strand and the original zero-based DBG
+cleaner centre where available. Start and end give the CDS span for direct
+placements, the anchor centres for two-sided estimates or blanks for one-sided
+hints. `visualisation.json` records the source, counts and preview SHA-256
+when used. Use
 `--region rowStart:rowStop,colStart:colStop` with zero-based, exclusive-stop
 ranks from this table. Ranks now follow the selected reference. Regenerate
 the full map before choosing new ranges. Tied positions remain together.

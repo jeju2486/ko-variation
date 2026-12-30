@@ -39,6 +39,11 @@ if [[ $mode == --progress ]]; then
     fi
     exec "$py" -m benchmarks.conditional_progress "$results"
 fi
+# Tool 2 auto-detects the selected run's overview.html unless overridden.
+if [[ -n ${DBG_PREVIEW:-} && ( -n ${REFERENCE:-} || ! -r $DBG_PREVIEW || ! -f $DBG_PREVIEW ) ]]; then
+    echo "Set DBG_PREVIEW to a readable projected HTML file or REFERENCE to a sample ID. Choose one." >&2
+    exit 2
+fi
 mkdir -p "$out"
 exec 9>>"$out/.kovar.lock"
 flock -n 9 || { echo "KOVAR output busy: $out" >&2; exit 1; }
@@ -75,6 +80,7 @@ fi
 [[ ! -L $log && ! -L $results && ! -L $view ]] || { echo "Refusing linked outputs" >&2; exit 1; }
 visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh)
 if [[ -n ${REFERENCE:-} ]]; then visualise+=(--reference "$REFERENCE"); fi
+if [[ -n ${DBG_PREVIEW:-} ]]; then visualise+=(--reference-preview "$DBG_PREVIEW"); fi
 if [[ $mode == --view-only ]]; then
     [[ -f $results/conditional_summary.json ]] || { echo "No completed results in $results." >&2; exit 1; }
     exec "${visualise[@]}"
