@@ -7,11 +7,12 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- Option C Tool 3 uses DBG cleaner 0.4 consensus locus order for the linked
-  matrix and six-panel SVG. Unplaced pairs remain available separately.
-  Run `kovar-visualise --refresh` against the matching input and completed
-  results to replace just the view. Tool 2 and its checkpoint identity are
-  unchanged. The new viewer has not been evaluated on a production run.
+- Option C Tool 3 uses one reference assembly in Mb for the linked map
+  and six-panel SVG. Mark inferred anchor interval midpoints separately.
+  Unplaced pairs remain accessible. Set `REFERENCE` or use the automatic
+  choice by single-copy locus coverage. The runner's `--view-only` mode
+  updates completed views without Tool 2 or a tree. Tool 2 and checkpoint
+  identity are unchanged. Production rendering remains unevaluated.
 - The Option C Bash runner starts fresh by default with stable `results/`,
   `view/` and `calculation.log` outputs. Use `--re-run` to reuse compatible
   exports or resume incomplete work. Checkpoint identities retain input hashes.

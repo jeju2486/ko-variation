@@ -6,9 +6,10 @@ from importlib.resources import files
 import json
 import math
 from typing import NamedTuple
+from xml.sax.saxutils import escape
 
 from .cleaner import graph_folder
-from .consensus_order import consensus
+from .reference_map import reference_map
 from .discovery_store import write_gzip
 
 
@@ -34,17 +35,25 @@ class Pair(NamedTuple):
 class ProfileMap:
     def __init__(self, args, features):
         self.out, self.limit, self.features = args.out, args.detail_limit, features
-        arcs, self.families, ambiguous = consensus(graph_folder(args.input))
-        self.order = [key for arc in arcs for key in arc]
-        self.segments = {key: i for i, arc in enumerate(arcs, 1) for key in arc}
+        self.reference, self.contigs, self.families, self.positions, self.ambiguous = reference_map(
+            graph_folder(args.input), args.reference)
+        self.length = sum(c["length"] for c in self.contigs.values())
+        self.order = sorted(self.positions, key=lambda k: (self.positions[k].coordinate, k))
         self.ranks = {key: i for i, key in enumerate(self.order)}
-        if len(self.ranks) != len(self.order):
-            raise ValueError("Duplicate locus in DBG cleaner consensus order")
-        self.rank = [self.ranks.get(f["locus"], -1) for f in features]
-        self.ambiguous = ambiguous
+        self.coordinates = [self.positions[f["locus"]].coordinate if f["locus"] in self.positions
+                            else -1 for f in features]
         self.peaks, self.counts = {}, Counter()
         self.details, self.off_axis = [], []
         self.unplaced = self.failed_off_axis = 0
+        print(f"[visualise] reference {self.reference} · {len(self.contigs):,} contigs · "
+              f"{sum(p.inferred for p in self.positions.values()):,} inferred loci")
+
+    def span(self, ranks):
+        """Map a rank selection to a bp window, keeping loci tied at either edge."""
+        lo, hi = ranks
+        start = self.positions[self.order[lo]].coordinate if lo else 0
+        end = self.positions[self.order[hi-1]].coordinate+1 if hi < len(self.order) else self.length
+        return start, end
 
     def pair(self, item, beta):
         u, v = item["predictor_locus"], item["response_locus"]
@@ -62,7 +71,7 @@ class ProfileMap:
                             + ["beta", "minimum_gap_bp", "n", "test_id", "component", "placed_samples"])
             for item in items:
                 ids = item["predictor_locus"], item["response_locus"]
-                if all(self.rank[i] >= 0 for i in ids):
+                if all(self.coordinates[i] >= 0 for i in ids):
                     yield item
                     continue
                 if item["beta_status"] != "OK":
@@ -90,23 +99,34 @@ class ProfileMap:
             else:
                 self.details = None
 
+    def order_rows(self):
+        for i, key in enumerate(self.order):
+            p = self.positions[key]
+            yield (i, key, self.families[key], "inferred" if p.inferred else "reference",
+                   self.reference, p.contig, p.bp, p.coordinate+1, p.start, p.end, p.left, p.right)
+        for key in sorted(self.families.keys()-self.ranks.keys()):
+            status = "ambiguous" if key in self.ambiguous else "unplaced"
+            yield (None, key, self.families[key], status, self.reference, *([None]*7))
+
     def write(self, meta):
-        order = [[key, self.families[key], self.segments[key]] for key in self.order]
-        write_gzip(self.out/"locus_order.tsv.gz", ["rank", "locus", "family", "segment", "status"],
-                   ((self.ranks.get(key), key, self.families[key], self.segments.get(key),
-                     "placed" if key in self.ranks else "ambiguous" if key in self.ambiguous else "unplaced")
-                    for key in self.order + sorted(self.families.keys()-self.ranks.keys())))
+        order = [dict(locus=k, family=self.families[k], **vars(self.positions[k])) for k in self.order]
+        write_gzip(self.out/"locus_order.tsv.gz",
+                   ["rank", "locus", "family", "status", "reference", "contig", "contig_bp",
+                    "display_bp", "start_bp", "end_bp", "left_locus", "right_locus"], self.order_rows())
         full = self.details is not None
         pairs = self.details if full else list(self.peaks.values())
         wanted = {i for group in (pairs, self.off_axis) for pair in group for i in pair[:2]}
         # One feature record per referenced ID, even for very long profiles.
-        features = {i: dict(self.features[i], rank=self.rank[i]) for i in wanted}
+        features = {i: dict(self.features[i], rank=self.ranks.get(self.features[i]["locus"], -1),
+                            coordinate=self.coordinates[i]) for i in wanted}
         if not self.limit:
             for f in features.values():
                 f.pop("source_alleles", None)
                 f.pop("sites", None)
-        cuts = [i for i in range(1, len(order)) if order[i][2] != order[i-1][2]]
-        meta.update(profiles=True, consensus_order=True, placed_loci=len(order),
+        cuts = [c["offset"] for c in self.contigs.values() if c["offset"]]
+        meta.update(profiles=True, reference=self.reference, contigs=self.contigs,
+                    length_bp=self.length, coordinate_unit="bp", placed_loci=len(order),
+                    inferred_loci=sum(p.inferred for p in self.positions.values()),
                     unplaced_loci=len(self.families)-len(order), unplaced=self.unplaced,
                     failed_unplaced=self.failed_off_axis, details=full, layers=LAYERS,
                     scale=4, palette=PALETTE, segments=cuts)
@@ -119,7 +139,7 @@ class ProfileMap:
             for part in json.JSONEncoder(separators=(",", ":"), allow_nan=False).iterencode(data):
                 stream.write(part.replace("<", r"\u003c"))
             stream.write(after)
-        paper(self.out/"paper.svg", meta, self.peaks)
+        paper(self.out/"paper.svg", meta, self.peaks, features, order)
 
 
 def _colour(level):
@@ -130,7 +150,7 @@ def _colour(level):
     return "#" + "".join(f"{channel(i):02x}" for i in (1, 3, 5))
 
 
-def paper(path, meta, peaks):
+def paper(path, meta, peaks, features, order):
     """A double-column SVG with editable text and one signed scale for all panels."""
     w, h = meta["width"], meta["height"]
     rows, cols = meta["rows"], meta["columns"]
@@ -143,30 +163,41 @@ def paper(path, meta, peaks):
             emit(f'<text x="{x:g}" y="{y:g}" font-size="{size}" text-anchor="{anchor}" '
                  f'font-weight="{weight}">{value}</text>')
 
-        def axis(span, vertical):
-            if not meta["placed_loci"]:
-                return
+        def axis(span, vertical, inferred):
             n = span[1]-span[0]
-            for i in sorted({round(j*(n-1)/4) for j in range(5)}):
-                pos = size*(i+.5)/n
+            digits = min(6, max(2, math.ceil(math.log10(4e6/n))))
+            steps = min(n, 2 if digits > 3 else 4)
+            for i in range(steps+1):
+                pos = size*i/steps
+                tick = f"{(span[0]+n*i/steps)/1e6:.{digits}f}"
                 if vertical:
-                    text(-4, pos+2.4, span[0]+i+1, 7, "end")
+                    text(-3, pos+2.4, tick, 6 if digits > 3 else 7, "end")
                 else:
-                    text(pos, size+10, span[0]+i+1, 7, "middle")
-            for cut in meta["segments"]:
-                if span[0] < cut < span[1]:
-                    pos = size*(cut-span[0])/n
-                    d = f"M0 {pos:g}h{size}" if vertical else f"M{pos:g} 0v{size}"
-                    emit(f'<path d="{d}" stroke="#9eacb8" stroke-width=".4" stroke-dasharray="2 2"/>')
+                    text(pos, size+10, tick, 6 if digits > 3 else 7, "middle")
+            cuts = [t for t in meta["segments"] if span[0] < t < span[1]]
+            length = size if len(cuts) <= 12 else 6
+            for cut in cuts:
+                pos = size*(cut-span[0])/n
+                d = f"M0 {pos:g}h{length}" if vertical else f"M{pos:g} {size}v-{length}"
+                emit(f'<path d="{d}" stroke="#9eacb8" stroke-width=".4" stroke-dasharray="2 2"/>')
+            for bp in sorted(inferred):
+                pos = size*(bp+.5-span[0])/n
+                d = f"M{size} {pos:g}h3" if vertical else f"M{pos:g} 0v-3"
+                emit(f'<path d="{d}" stroke="#193344" stroke-width=".6"/>')
 
         emit('<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="148mm" '
              'viewBox="0 0 540 444" font-family="Arial, sans-serif" fill="#193344">')
-        emit('<title>Distal associations by feature type and consensus locus order</title>')
+        emit('<title>Distal associations by feature type and reference position</title>')
         emit('<rect width="540" height="444" fill="white"/>')
         panels = [{} for _ in LAYERS]
+        marks = [(set(), set()) for _ in LAYERS]
         for (layer, i, j, negative), pair in peaks.items():
             level = min(100, max(1, round(100*abs(pair.beta)/meta["scale"])))
             panels[layer].setdefault(-level if negative else level, []).append((i, j))
+            endpoints = sorted((features[u] for u in pair[:2]), key=lambda f: f["rank"], reverse=negative)
+            for ticks, f in zip(marks[layer], endpoints):
+                if order[f["rank"]]["inferred"]:
+                    ticks.add(f["coordinate"])
         for index, name in enumerate(LAYERS):
             emit(f'<g transform="translate({44+167*(index%3)} {22+175*(index//3)})">')
             text(-2, -7, chr(65+index), 11, weight=700)
@@ -174,8 +205,8 @@ def paper(path, meta, peaks):
             emit(f'<rect width="{size}" height="{size}" fill="{PALETTE[1]}"/>')
             if rows == cols:
                 emit(f'<path d="M0 0L{size} {size}" stroke="#cdd6dd" stroke-width=".8"/>')
-            axis(rows, True)
-            axis(cols, False)
+            axis(rows, True, marks[index][0])
+            axis(cols, False, marks[index][1])
             emit(f'<g transform="scale({size/w:.10g} {size/h:.10g})">')
             for level, cells in panels[index].items():
                 emit(f'<path fill="{_colour(level)}" d="')
@@ -186,9 +217,9 @@ def paper(path, meta, peaks):
                 emit('"/>')
             emit('</g></g>')
         emit('<g transform="translate(11 178) rotate(-90)">')
-        text(0, 0, "Relative locus order", 9, "middle", 700)
+        text(0, 0, "Reference position (Mb)", 9, "middle", 700)
         emit('</g>')
-        text(280, 362, "Relative locus order", 9, "middle", 700)
+        text(280, 362, "Reference position (Mb)", 9, "middle", 700)
         emit(f'<defs><linearGradient id="beta"><stop stop-color="{PALETTE[0]}"/>'
              f'<stop offset=".5" stop-color="{PALETTE[1]}"/><stop offset="1" '
              f'stop-color="{PALETTE[2]}"/></linearGradient></defs>')
@@ -202,12 +233,11 @@ def paper(path, meta, peaks):
         else:
             text(201, 382, "Regional view")
             text(201, 395, "Red  +β     Blue  −β")
-        text(201, 408, "Dashed lines       Segment breaks")
+        text(201, 408, "Dashed lines       Contig breaks")
         text(367, 382, "Largest |β| per sign and cell", weight=700)
         text(367, 395, f'Minimum gap &gt; {int(meta["distal_bp"]):,} bp')
         text(367, 408, f'{meta["unplaced"]:,} unplaced labels excluded')
-        note = "Ranks follow DBG cleaner consensus order. Blank cells have no displayed estimate."
-        if not meta["placed_loci"]:
-            note = "No supported consensus positions. See unplaced.tsv.gz for fitted pairs."
-        text(34, 430, note, 7.5)
+        reference = escape(str(meta["reference"]))
+        text(34, 423, f'Reference   {reference}   ·   {len(meta["contigs"]):,} contig(s) in descending length order', 7.5)
+        text(34, 435, "Ticks on top and right mark inferred interval midpoints. Blank cells have no displayed estimate.", 7.5)
         emit('</svg>')

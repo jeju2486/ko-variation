@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Fresh by default. --re-run resumes compatible results.
+# Fresh by default. --re-run resumes. --view-only reads completed results.
 set -euo pipefail
 species=
 mode=--fresh
 for arg in "$@"; do
-    if [[ $arg == --re-run ]]; then mode=--resume
+    if [[ $arg == --re-run && $mode == --fresh ]]; then mode=--resume
+    elif [[ $arg == --view-only && $mode == --fresh ]]; then mode=--view-only
     elif [[ ! $species && $arg =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then species=$arg
-    else echo "Usage: $0 [dataset] [--re-run]" >&2; exit 2; fi
+    else echo "Usage: $0 [dataset] [--re-run | --view-only]" >&2; exit 2; fi
 done
 species=${species:-saureus}
 root=${ROOT:-$PWD}
@@ -20,16 +21,18 @@ export PYTHONUNBUFFERED=1
 mkdir -p "$out"
 exec 9>>"$out/.kovar.lock"
 flock -n 9 || { echo "KOVAR output busy: $out" >&2; exit 1; }
-selection=$("$py" - "$root" "$out" "$species" <<'PY'
+selection=$("$py" - "$root" "$out" "$species" "$mode" <<'PY'
 import os, sys
 from pathlib import Path
 from ko_variation.profiles import select_run
-from ko_variation.runner_tree import select_tree
-root, out, species = sys.argv[1:]
+root, out, species, mode = sys.argv[1:]
 override = os.getenv("DBG_RUN")
 try:
     tag, graph = select_run(Path(root)/"dbg_cleaner_output"/species, Path(override) if override else None)
-    tree = select_tree(Path(root), Path(out), species, graph, os.getenv("TREE"), os.getenv("RAW_TREE"))
+    tree = ""
+    if mode != "--view-only":
+        from ko_variation.runner_tree import select_tree
+        tree = select_tree(Path(root), Path(out), species, graph, os.getenv("TREE"), os.getenv("RAW_TREE"))
     print(tag, graph, tree, sep="\t")
 except (OSError, ValueError, KeyError) as error:
     sys.exit(f"KOVAR input error: {error}")
@@ -40,20 +43,25 @@ results=${RESULTS:-$out/results}
 view="$out/view"
 log="$out/calculation.log"
 tee_options=()
-if [[ $mode == --resume ]]; then
+if [[ $mode != --fresh ]]; then
     tee_options=(-a)
     legacy="$out/conditional-profiles-$dataset-${bp}bp"
     if [[ ! ${RESULTS:-} && ! -e $results && -f $legacy/conditional_identity.json ]]; then
         results=$legacy
     fi
-    [[ -f $results/conditional_identity.json ]] || { echo "No previous run in $results. Omit --re-run to start." >&2; exit 1; }
+    [[ -f $results/conditional_identity.json ]] || { echo "No previous run in $results. Check RESULTS and DBG_RUN." >&2; exit 1; }
 fi
 [[ ! -L $log && ! -L $results && ! -L $view ]] || { echo "Refusing linked outputs" >&2; exit 1; }
+visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh)
+if [[ -n ${REFERENCE:-} ]]; then visualise+=(--reference "$REFERENCE"); fi
+if [[ $mode == --view-only ]]; then
+    [[ -f $results/conditional_summary.json ]] || { echo "No completed results in $results." >&2; exit 1; }
+    exec "${visualise[@]}"
+fi
 {
     echo "[$(date -Is)] $mode | $run -> $results"
     echo "Rooted tree: $tree"
     "$py" -m ko_variation.calculate --features profiles --input "$run" --tree "$tree" \
         --out "$results" --mode production --threads "${THREADS:-4}" --distal-bp "$bp" "$mode"
-    "$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh
-    echo "Matrix: $view/matrix.html"
+    "${visualise[@]}"
 } 2>&1 | tee "${tee_options[@]}" "$log"

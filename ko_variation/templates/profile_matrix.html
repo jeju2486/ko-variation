@@ -20,7 +20,9 @@ a{color:var(--active)}.link{text-decoration:none}
 #overview{display:grid;grid-template-columns:138px minmax(0,1fr);align-items:center;gap:20px;
  background:var(--field);border-radius:10px;padding:6px 20px 6px 8px}
 #ring{width:100%;display:block}
-.track{display:grid;grid-template-columns:minmax(80px,22%) 1fr;align-items:center;gap:10px;margin:7px 0}
+.track{display:grid;grid-template-columns:minmax(100px,25%) minmax(0,1fr);align-items:center;gap:4px 10px;margin:7px 0}
+.track small{grid-column:1/-1;overflow-wrap:anywhere}
+#reference{overflow-wrap:anywhere}
 .slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:2px}
 .slot,.track b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .slot{text-align:center;padding:5px 1px;background:#dce5eb;border-radius:3px}
@@ -55,8 +57,8 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 <div class="row"><a class="link" href="paper.svg" download>Six-panel SVG</a>
 <button id="save">Current map PNG</button></div></header>
 <section id="overview" aria-label="Linked genomic positions">
-<svg id="ring" viewBox="0 0 140 140" role="img" aria-label="DBG cleaner consensus segments"></svg>
-<div><small>DBG cleaner &nbsp; · &nbsp; Consensus locus order</small>
+<svg id="ring" viewBox="0 0 140 140" role="img" aria-label="Reference assembly with contig breaks"></svg>
+<div><small id="reference"></small>
 <div class="track" id="x"></div><div class="track" id="y"></div></div>
 </section>
 <nav aria-label="Map controls">
@@ -69,12 +71,12 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 <main>
 <figure>
 <div id="mapped">
-<canvas id="plot" aria-label="Signed associations by relative genomic position. Use previous and next to inspect pairs."></canvas>
+<canvas id="plot" aria-label="Signed associations by reference position in Mb. Use previous and next to inspect pairs."></canvas>
 <div class="row"><button id="back" disabled>Zoom out</button><button id="reset" disabled>Full view</button>
 <small>Drag to zoom. Click to pin a pair. Click again to cycle through the cell.</small></div>
 </div>
 <div id="unmapped" hidden>
-<h2>At least one locus lacks a unique consensus position</h2>
+<h2>At least one locus lacks a unique reference placement</h2>
 <a href="unplaced.tsv.gz" download>Download all unplaced associations</a>
 <div id="offList"></div><div class="row"><button id="older">Previous page</button>
 <small id="page"></small><button id="newer">Next page</button></div>
@@ -101,7 +103,7 @@ const data=/*PROFILE_DATA*/;
 const {meta:m,order,features}=data;
 const $=id=>document.getElementById(id), put=(id,s)=>$(id).textContent=s;
 const fmt=n=>n.toLocaleString("en-US"), signed=b=>(b>0?"+":"")+Number(b.toPrecision(4));
-const cut=m.segments, axis=m.placed_loci, all=[...m.rows,...m.columns];
+const cut=m.segments, axis=m.length_bp, all=[...m.rows,...m.columns];
 const plot=$("plot"), base=document.createElement("canvas");
 const colour=m.palette, labels={carriage:"Carriage",profile:"Profile",snp:"SNP"};
 const fallback="#506473", ink="#193344", active="#007567";
@@ -125,8 +127,15 @@ function short(f){
   if(value.length>19)value=value.slice(0,16)+"…";
   return tag+" · "+labels[f.kind]+" "+(value||f.feature);
 }
+function interval(p){
+  if(!p)return "Unplaced";
+  const range=fmt(p.start)+(p.start>p.end?" ↷ ":"–")+fmt(p.end)+" bp";
+  return p.contig+" · "+(p.inferred?"Inferred between anchors ":"Reference CDS ")+range;
+}
 function explain(f){
-  return [f.family,f.locus,labels[f.kind]+" "+f.feature,
+  const p=order[f.rank];
+  return [f.family,f.locus,labels[f.kind]+" "+f.feature,interval(p),
+    p?.inferred&&"Flanks  "+p.left+" / "+p.right,
     f.sites&&"Alignment sites  "+f.sites,
     f.n_callable&&"Callable  "+f.n_callable+"   Positive  "+f.n_positive,
     f.source_alleles&&"Source alleles  "+f.source_alleles].filter(Boolean).join("\n");
@@ -134,9 +143,12 @@ function explain(f){
 for(const [i,name] of m.layers.entries())$("layer").add(new Option(name,i));
 $("placement").options[1].text="Unplaced ("+fmt(m.unplaced)+")";
 $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
+put("reference","Reference · "+m.reference+" · "+fmt(cut.length+1)+" contig"+(cut.length?"s":"")+
+  " · ≈ inferred interval midpoint");
 put("notes","Only successful distal refits are shown. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
   "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
-  "The ring represents relative order, with breaks between segments. It does not establish circularity or physical distance. "+
+  "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. "+
+  "An open marker denotes an inferred position. Local coordinates are one-based. ↷ crosses a circular origin. "+
   fmt(m.unplaced_loci)+" loci lack a unique position. Failed effect labels in view: "+fmt(m.failed)+
   " mapped, "+fmt(m.failed_unplaced)+" unplaced.");
 if(!m.fits&&m.unplaced)$("placement").value="off";
@@ -150,16 +162,18 @@ function track(id,rank){
     row.append(element("b",title+(rank<0?"Unplaced":"—")));
     return;
   }
-  const name=element("b",title+(rank+1)+" · "+order[rank][1]);
-  name.title=order[rank][0]+" · segment "+order[rank][2];
+  const p=order[rank];
+  const name=element("b",title+(p.inferred?"≈ ":"")+((p.offset+p.bp)/1e6).toFixed(5)+" Mb");
+  name.title=p.family+" · "+p.locus;
   const slots=element("div",undefined,"slots");
   for(let i=rank-4;i<=rank+4;i++){
-    if(order[i]?.[2]!==order[rank][2]){slots.append(element("span", "" ,"slot"));continue}
-    const e=element("span",order[i][1],"slot"+(i===rank?" focus":""));
-    e.title=(i+1)+" · "+order[i][1]+" · "+order[i][0];
+    const other=order[i];
+    if(other?.contig!==p.contig){slots.append(element("span", "" ,"slot"));continue}
+    const e=element("span",(other.inferred?"≈ ":"")+other.family,"slot"+(i===rank?" focus":""));
+    e.title=other.family+" · "+other.locus+" · "+interval(other);
     slots.append(e);
   }
-  row.append(name,slots);
+  row.append(name,slots,element("small",interval(p)));
 }
 function point(position,radius){
   const angle=2*Math.PI*position/axis-Math.PI/2;
@@ -179,11 +193,12 @@ const ring=ringBase();
 function locationAt(x,y){
   track("x",x);track("y",y);
   let markers="";
-  if(x>=0&&y>=0)markers='<path d="M'+point(x+.5,49)+' Q70 70 '+point(y+.5,49)+'" stroke="'+active+'" fill="none" stroke-width="2"/>';
+  const center=r=>order[r].offset+order[r].bp-.5;
+  if(x>=0&&y>=0)markers='<path d="M'+point(center(x),49)+' Q70 70 '+point(center(y),49)+'" stroke="'+active+'" fill="none" stroke-width="2"/>';
   for(const [name,r] of [["X",x],["Y",y]]){
     if(!(r>=0))continue;
-    const [cx,cy]=point(r+.5,49),[tx,ty]=point(r+.5,name==="X"?63:34);
-    markers+='<circle cx="'+cx+'" cy="'+cy+'" r="5" fill="'+active+'"/>'+
+    const [cx,cy]=point(center(r),49),[tx,ty]=point(center(r),name==="X"?63:34);
+    markers+='<circle cx="'+cx+'" cy="'+cy+'" r="4.5" stroke="'+active+'" stroke-width="2" fill="'+(order[r].inferred?"white":active)+'"/>'+
       '<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" fill="'+active+'">'+name+'</text>';
   }
   $("ring").innerHTML=ring+markers;
@@ -210,7 +225,7 @@ function describe(p){
   put("provenance","\nPredictor\n"+explain(a)+"\n\nResponse\n"+explain(b)+
     "\n\nComponent  "+component+"\nMeasured samples  "+measured+"\nTest  "+test+
     (names.length?"\n\nOther labels for this test at these loci\n"+names.join("\n\n"):""));
-  locationAt(p.x,p.y);
+  locationAt(p.xr,p.yr);
 }
 function build(){
   off=$("placement").value==="off";
@@ -229,8 +244,9 @@ function build(){
   for(const [idx,row] of (off?data.off:data.pairs).entries()){
     const [u,v,beta,gap,n,test,component,k,measured]=row;
     if((layer!==-1&&k!==layer)||(q&&!matches.has(u)&&!matches.has(v)))continue;
-    const a=features[u],b=features[v],lo=Math.min(a.rank,b.rank),hi=Math.max(a.rank,b.rank);
-    const x=beta<0?lo:hi,y=beta<0?hi:lo;
+    const a=features[u],b=features[v];
+    const [xf,yf]=(a.rank<b.rank)===(beta<0)?[a,b]:[b,a];
+    const x=xf.coordinate,y=yf.coordinate;
     if(!off&&(x<c0||x>=c1||y<r0||y>=r1))continue;
     total+=off?1:(data.weights?.[idx]??1);
     tests.add(test);
@@ -238,7 +254,7 @@ function build(){
     const prior=unique.get(id);
     if(prior){prior.aliases.push([u,v]);continue}
     const i=Math.floor((y-r0)*rows/(r1-r0)),j=Math.floor((x-c0)*cols/(c1-c0));
-    unique.set(id,{a,b,beta,gap,n,test,component,measured,id,x,y,i,j,key:i*cols+j,aliases:[]});
+    unique.set(id,{a,b,beta,gap,n,test,component,measured,id,x,y,xr:xf.rank,yr:yf.rank,i,j,key:i*cols+j,aliases:[]});
   }
   items=Array.from(unique.values()).sort((a,b)=>Math.abs(b.beta)-Math.abs(a.beta));
   cells=new Map();
@@ -254,9 +270,9 @@ function build(){
   put("counts",fmt(total)+" labels · "+fmt(tests.size)+(partial?" visible test IDs":" distinct tests"));
   put("limits",partial?(off?"First "+fmt(data.off.length)+" unplaced labels embedded. Download the full list below.":
     "Peak-only view. Counts include all labels behind the visible peaks. Search, zoom and details cover the strongest fit per layer, cell and sign. Increase --detail-limit for every pair."):
-    !axis?"No supported consensus positions. See the unplaced list.":"");
+    "");
   put("key",(r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β. ":"Red +β · Blue −β. ")+
-    "Largest |β| per sign in each cell. Dashed lines mark segment breaks. Blank cells have no displayed estimate.");
+    "Largest |β| per sign in each cell. Dashed lines separate contigs. Top and right ticks mark inferred positions. Blank cells have no displayed estimate.");
   $("families").hidden=partial||!items.length;
   if($("families").open&&!$("families").hidden)families();
   describe(selected);
@@ -292,7 +308,7 @@ function families(){
 $("families").ontoggle=()=>{if($("families").open)families()};
 function draw(){
   if(off||!plot.clientWidth)return;
-  size=plot.clientWidth;edge=size<420?53:68;side=size-edge-27;
+  size=plot.clientWidth;edge=size<420?65:82;side=size-edge-32;
   const scale=Math.max(2,window.devicePixelRatio||1);
   plot.width=plot.height=base.width=base.height=Math.round(size*scale);
   const c=base.getContext("2d");
@@ -307,30 +323,37 @@ function draw(){
   function axisMarks(lo,hi,vertical){
     c.save();
     c.fillStyle=fallback;c.font="12px system-ui";c.textAlign="center";
-    if(vertical){c.translate(14,edge+side/2);c.rotate(-Math.PI/2);c.fillText("Y · Relative locus order",0,0)}
-    else c.fillText("X · Relative locus order",edge+side/2,17);
+    if(vertical){c.translate(14,edge+side/2);c.rotate(-Math.PI/2);c.fillText("Y · Reference position (Mb)",0,0)}
+    else c.fillText("X · Reference position (Mb)",edge+side/2,17);
     c.restore();
     if(!axis)return;
     c.fillStyle=fallback;c.font=(size<420?"10":"12")+"px system-ui";
     c.textAlign=vertical?"right":"center";c.textBaseline="middle";
-    const steps=Math.min(hi-lo-1,Math.max(1,Math.floor(side/75)));
+    const steps=Math.min(hi-lo,Math.max(1,Math.floor(side/85)));
+    const digits=Math.min(6,Math.max(2,Math.ceil(Math.log10(1e6*steps/(hi-lo)))));
     for(let i=0;i<=steps;i++){
-      const rank=lo+Math.round(i*(hi-lo-1)/(steps||1)),pos=edge+side*(rank-lo+.5)/(hi-lo);
-      c.fillText(fmt(rank+1),vertical?edge-5:pos,vertical?pos:edge-12);
+      const bp=lo+i*(hi-lo)/steps,pos=edge+side*i/steps;
+      c.fillText((bp/1e6).toFixed(digits),vertical?edge-5:pos,vertical?pos:edge-12);
     }
     c.strokeStyle="#a6b8c7";c.setLineDash([4,4]);c.beginPath();
-    for(const t of cut){
-      if(t<=lo||t>=hi)continue;
+    const breaks=cut.filter(t=>t>lo&&t<hi);
+    const length=breaks.length>12?12:side;
+    for(const t of breaks){
       const pos=edge+side*(t-lo)/(hi-lo);
-      c.moveTo(vertical?edge:pos,vertical?pos:edge);
-      c.lineTo(vertical?edge+side:pos,vertical?pos:edge+side);
+      c.moveTo(vertical?edge:pos,vertical?pos:edge+side);
+      c.lineTo(vertical?edge+length:pos,vertical?pos:edge+side-length);
     }
     c.stroke();c.setLineDash([]);
   }
   axisMarks(r0,r1,true);axisMarks(c0,c1,false);
   const dx=side/cols,dy=side/rows;
+  const xMarks=new Set(),yMarks=new Set();
   for(const group of cells.values()){
     const p=group[0],other=group.find(t=>(t.beta<0)!==(p.beta<0));
+    for(const fit of [p,other]){
+      if(fit&&order[fit.xr].inferred)xMarks.add(fit.x);
+      if(fit&&order[fit.yr].inferred)yMarks.add(fit.y);
+    }
     const x=edge+p.j*dx,y=edge+p.i*dy;
     const w=dx>6?dx-.75:dx,h=dy>6?dy-.75:dy;
     c.fillStyle=paint(p.beta);c.fillRect(x,y,w,h);
@@ -340,6 +363,9 @@ function draw(){
       c.lineTo(x+w,y+h);c.fill();
     }
   }
+  c.fillStyle=ink;
+  for(const x of xMarks)c.fillRect(edge+side*(x+.5-c0)/(c1-c0)-.7,edge-6,1.4,6);
+  for(const y of yMarks)c.fillRect(edge+side,edge+side*(y+.5-r0)/(r1-r0)-.7,6,1.4);
   overlay();
 }
 function overlay(){
@@ -435,16 +461,18 @@ let timer;
 $("search").oninput=()=>{clearTimeout(timer);timer=setTimeout(build,180)};
 $("save").onclick=()=>{
   const image=document.createElement("canvas"),c=image.getContext("2d");
-  image.width=base.width;image.height=base.height+160;
+  image.width=base.width;image.height=base.height+230;
   c.fillStyle="white";c.fillRect(0,0,image.width,image.height);
   c.drawImage(base,0,65);
-  c.fillStyle=ink;c.font="bold 26px Arial";c.fillText("KOVAR · "+$("layer").selectedOptions[0].text,20,40);
+  c.fillStyle=ink;c.font="bold 26px Arial";c.fillText("KOVAR · "+$("layer").selectedOptions[0].text+" · "+m.reference,20,40,image.width-40);
   c.font="20px Arial";const y=base.height+90;
   c.fillText("Largest |β| per sign · minimum gap > "+fmt(m.distal_bp)+" bp",20,y);
   const bar=c.createLinearGradient(72,0,272,0);
   colour.forEach((rgb,i)=>bar.addColorStop(i/2,rgb));
   c.fillStyle=bar;c.fillRect(72,y+25,200,14);
   c.fillStyle=ink;c.fillText("≤−4",20,y+40);c.fillText("≥+4",285,y+40);
+  c.fillText("Top and right ticks mark inferred positions.",20,y+78,image.width-40);
+  c.fillText("Dashed lines separate reference contigs.",20,y+105,image.width-40);
   const link=element("a");link.download="kovar-map.png";link.href=image.toDataURL();link.click();
 };
 build();

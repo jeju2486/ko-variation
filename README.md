@@ -20,12 +20,15 @@ kovar-visualise --input cleaner-run --results results --out view
 ```
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`
-for the interactive consensus map and `view/paper.svg` for the six-panel
-vector figure. To [refresh only the figures](docs/conditional.md#offline-matrix)
-from completed Option C results, run just the last command with `--refresh`.
+for the interactive reference map and `view/paper.svg` for the six-panel
+vector figure. Both use Mb and mark inferred positions. Choose a sample
+with `--reference SAMPLE_ID` or let Tool 3 select one automatically.
+To [refresh only the figures](docs/conditional.md#offline-matrix) from
+completed Option C results, run just the last command with `--refresh`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
 run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.
+Use `--view-only` to update the figures without running Tool 2.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 

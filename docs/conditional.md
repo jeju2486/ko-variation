@@ -191,6 +191,15 @@ python -m ko_variation.visualise --input cleaner-output \
   --results conditional-run --out view --refresh
 ```
 
+The compact equivalent is `bash examples/run_kovar.sh mydataset --view-only`.
+It skips tree preparation and Tool 2, and leaves the calculation log alone.
+Set `DBG_RUN`, `OUT` and `RESULTS` as needed to select the original files.
+To use a specific reference, pass `--reference SAMPLE_ID` to the Python
+command or set `REFERENCE=SAMPLE_ID` for the Bash runner. The ID must
+match a sample in the original graph. Without an override, Tool 3 selects
+the sample with the most single-copy loci, breaking ties by fewer contigs
+and then sample ID. Record the reference when comparing runs.
+
 **Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
 one of six layers, search by family, locus or feature, and drag to zoom.
 Hover to preview a fitted pair on the ring and both neighbourhoods. Click
@@ -211,17 +220,36 @@ are drawn as separate triangles. Colours saturate at ±4. Exact coefficients
 remain available in the results. Blank cells have no displayed estimate.
 Panels can differ in callable samples and can share tests.
 
-**Coordinates.** Tool 3 derives the DBG cleaner 0.4 consensus slots from
-the matched graph. The optional preview and cleaner installation are unnecessary.
-All features of a locus share a rank. Dashed breaks separate segments.
-Alternative routes can occupy adjacent display slots without co-occurring.
-The ring implies neither physical distance nor circularity. Display ranks
-start at one. `locus_order.tsv.gz` and `--region` use zero-based ranks.
-Use `--region rowStart:rowStop,colStart:colStop` with exclusive stops.
-Ranks include loci without retained features. Loci with missing or
-ambiguous positions have blank ranks. The unplaced list and `unplaced.tsv.gz`
-cover all successful distal labels with either endpoint off the map,
-independently of the requested region.
+**Coordinates.** Both axes and the ring use the same reference assembly.
+The display concatenates contigs by decreasing length, then name, with
+dashed breaks. Mb coordinates are cumulative. Local coordinates in the
+linked tracks and feature details refer to the named contig. A break does
+not establish physical adjacency, and the ring does not imply circularity.
+
+- A unique reference occurrence supplies the midpoint of its CDS for
+  carriage and all within-locus features.
+- For a locus absent from the reference, Tool 3 uses the midpoint between
+  the two anchor centres only if DBG cleaner recorded one oriented junction
+  for the locus and one matching reference traversal on the same contig.
+  The junction must have support from at least two isolates and a strict
+  majority at both anchor ends. An explicitly circular contig permits an
+  interval across its origin. Alternative loci can share a display point.
+- Ticks above and to the right of each matrix mark inferred positions of
+  displayed peaks. The interactive view uses ≈ and an open ring marker
+  and shows the bounding interval. No inferred position enters the fitted
+  association or the minimum gap calculation.
+- Multiple reference copies, conflicting intervals and unsupported placements
+  stay off the axes. The unplaced list and `unplaced.tsv.gz` cover successful
+  distal labels with either endpoint off the map, regardless of zoom or region.
+
+`locus_order.tsv.gz` reports one-based contig and cumulative positions,
+placement status and the source interval. Start and end give the CDS span
+for reference loci and the two anchor centres for inferred loci. Use
+`--region rowStart:rowStop,colStart:colStop` with zero-based, exclusive-stop
+ranks from this table. Ranks now follow the selected reference. Regenerate
+the full map before choosing new ranges. Tied positions remain together.
+The window bounds in `visualisation.json` use zero-based, half-open bp
+coordinates. Its contig offsets start at zero.
 
 **Counts and limits.** The explorer groups identical test IDs at the same
 two loci and keeps their alternative labels in the details. Family summaries

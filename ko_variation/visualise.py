@@ -105,10 +105,12 @@ def render(args, n, summary, annotations, features=None):
     if features is not None and summary.get("features") == "profiles":
         from .profile_view import ProfileMap
         view = ProfileMap(args, features)
-        n = max(1, len(view.order))
+        n = len(view.order)
     rows, cols = region(args.region, n)
+    if view:
+        rows, cols = view.span(rows), view.span(cols)
     if features is not None:
-        rank = view.rank if view else range(n)
+        rank = view.coordinates if view else range(n)
         items = conditional_rows(args.results, features)
         if view:
             items = view.placed(items)
@@ -257,7 +259,7 @@ def refresh_profiles(args, summary, features):
         info = read_json(previous) if previous.is_file() else {}
         if not info.get("profiles"):
             raise ValueError(f"Refusing to replace an unrecognised view in {out}")
-        if not info.get("consensus_order") and any((out/name).exists() for name in PROFILE_FILES):
+        if not (info.get("consensus_order") or info.get("reference")) and any((out/name).exists() for name in PROFILE_FILES):
             raise ValueError(f"Refusing to overwrite unrelated files in {out}")
     with TemporaryDirectory(dir=out) as tmp:
         staged = argparse.Namespace(**vars(args))
@@ -274,7 +276,8 @@ def main(argv=None):
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
-    p.add_argument("--region", help="Zero-based rows,columns (Option C consensus ranks), e.g. 0:300,500:900 (ends excluded)")
+    p.add_argument("--reference", help="Option C sample ID for both axes (default: most single-copy loci)")
+    p.add_argument("--region", help="Zero-based rows,columns (Option C reference-order ranks), e.g. 0:300,500:900 (ends excluded)")
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
     p.add_argument("--detail-limit", type=int, default=50000,
@@ -293,6 +296,8 @@ def main(argv=None):
         if args.index:
             p.error("--index is only available for legacy results")
         summary = read_json(args.results/"conditional_summary.json")
+        if args.reference is not None and summary.get("features") != "profiles":
+            p.error("--reference requires a DBG cleaner profile calculation")
         if "features_digest" not in summary:
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
@@ -314,8 +319,8 @@ def main(argv=None):
         else:
             render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
         return 0
-    if args.refresh:
-        p.error("--refresh requires a DBG cleaner profile calculation")
+    if args.refresh or args.reference is not None:
+        p.error("--refresh and --reference require a DBG cleaner profile calculation")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] not in (dataset_key(info), digest(args.input/"manifest.json")):
