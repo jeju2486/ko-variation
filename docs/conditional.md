@@ -82,9 +82,47 @@ For direct commands, `kovar-calculate` still requires an empty directory,
 For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
 An input containing a reconstruction manifest follows the existing legacy workflow.
-Otherwise `graph.json` selects this experimental branch. Both conditional modes
-use dense PQL null and effect fits. The legacy neighbour, tree, hierarchy,
-masked-call, memory-budget and manual test-count options are unavailable here.
+Otherwise `graph.json` selects this experimental branch. Both preset modes
+use dense PQL null and effect fits. A separate tree-null option is described
+below. Neighbour and tree effects, hierarchy, masked calls, a manual memory
+budget and manual test counts are unavailable here.
+
+### Choosing a null backend
+
+For an existing dense calculation, keep the original inputs and settings.
+An already running process keeps its loaded code. After it exits, an updated
+runner with `--re-run` skips completed responses. Omit `--re-run` only when
+you intend to start fresh. Existing checkpoint rows have no timing breakdown.
+
+```sh
+THREADS=32 bash examples/run_kovar.sh mydataset --re-run
+THREADS=32 bash examples/run_kovar.sh mydataset --progress
+```
+
+For a separate experimental tree calculation, run the following from the
+development checkout with `ROOT` set to the dataset parent directory.
+Set `NULL_BACKEND=tree` on every invocation of that run.
+
+```sh
+python -m pip install -e '.[tree]'
+NULL_BACKEND=tree THREADS=32 bash examples/run_kovar.sh mydataset
+NULL_BACKEND=tree bash examples/run_kovar.sh mydataset --progress
+```
+
+By default this writes to `$OUT/tree/`, with separate results, view and
+log. Unset any explicit `RESULTS` override or choose a distinct directory.
+To continue that run, add `--re-run` with the same backend. Direct commands
+use `--search bounded --null-backend tree --effect-backend dense` in place
+of `--mode production`. Switching backend requires a separate calculation.
+Tool 1 rejects a backend change on resume or fresh replacement.
+
+The [tree solver](tree_null.md) uses the same rooted-tree covariance and
+PQL model, with a different numerical evaluation and inner optimisation
+tolerance. It contracts the tree to the exact retained tips, keeping their
+order and scaling by their mean depth. Failed tree fits retry dense algebra.
+Successful fits can still differ numerically. Compare decisions and signed
+effects against dense results before relying on this option. No matched
+performance or accuracy result is available for the conditional tree path.
 
 ## Calls and observations
 
@@ -155,9 +193,35 @@ This deterministic convention fits one direction only. A reverse fit may differ.
 Within a response, group predictors by the exact intersection mask. Take
 the corresponding tree covariance submatrix, rescale to mean diagonal one
 and fit the intercept-only null on that subset. Exhaustive mode expands labels
-and scores every eligible pair. Production combines identical restricted
-predictors and applies the existing conservative variance bound before exact
-scoring. No estimate of effect size is inferred from a bound.
+and scores every eligible pair. Bounded search skips patterns with fewer
+than twice the cell minimum in either state and checks all four observed
+cells in packed tiles. It combines identical restricted predictors and
+applies the conservative variance bound. Suitable dense batches also use
+progressive variance bounds at ranks 8, 32 and 128. The full remaining
+batch is scored if the bounds cannot reject every member. The Bonferroni
+family is computed before these filters.
+
+### Why the number of null fits changed
+
+The 0.9.5 complete-pattern workflow (`11bc841`) could share fits across
+identical and complementary responses on the same samples. Its dense
+solver was the default. Tiled tree search was optional. The later
+conditional workflow changes the samples used for a test. For example,
+two predictors with different callable isolates can produce two different
+response vectors and covariance matrices for the same response label.
+Even equal subset sizes do not establish equal membership. Pooling those
+fits would change the model. PC screening is excluded from this search
+because it can omit eligible discoveries.
+
+The run-local subset cache uses the complete joint sample mask. The
+bounded null cache also requires the restricted response bits. Workers
+requesting the same calculation share one in-flight fit. Only bounded
+tree mode additionally uses complement symmetry. It maps fitted means
+back to the original response orientation before scoring. Full distal
+effects always use the original calls and dense algebra. The two caches
+each budget approximately 128 MiB for retained arrays. Worker workspaces,
+active fits and shared input arrays are additional. Eviction and restarts
+can change the number of fits. The caches never persist across runs.
 
 `conditional.tsv.gz` contains significant labels and explicit model failures.
 Filter on `status=OK`. The cell counts use response then predictor. Within a
@@ -195,15 +259,22 @@ python -m benchmarks.conditional_progress /path/to/results
 
 The report opens `conditional.sqlite` read-only. It includes all committed
 responses and shows the highest 1,000 indices separately for larger runs.
-Workers can finish out of order. In-flight work is absent. The counters
-measure operations and cannot attribute elapsed time to a particular stage.
+Workers can finish out of order. In-flight work is absent. Worker seconds
+overlap and cannot be added to obtain elapsed time. Only responses with
+timing fields contribute to the time breakdown. Older rows still count
+toward the operation totals.
 
-- `candidate_visits` sums the response indices. Response i visits i earlier
-  predictors before eligibility checks. Later responses therefore cover
-  more candidates. `eligible_labels` includes label expansion.
+- `candidate_visits` counts earlier predictors reaching the four-cell check
+  after global margin pruning. Older rows count all earlier predictors.
+  `eligible_labels` includes label expansion.
 - `null_fits` counts fits across eligible joint sample subsets. A response
   with no eligible pairs needs zero fits. A response with many distinct
   intersections can need many fits. The score bound runs after this work.
+- `null_cache_hits` counts reuse, including waits for another worker.
+  For a completed response, fits plus hits must equal the number of eligible
+  joint subsets. `subset_hits` counts reuse of covariance preparation for
+  new fits. A complement view can require a new fit or reuse an existing one.
+  `refinement_rejected` is included in `rejected_by_bound`.
 - `rejected_by_bound` and `exact_scores` count predictor designs.
   `distal` counts labels. `effect_fits` counts actual signed refit attempts.
   Different labels can share a fit.
@@ -212,8 +283,8 @@ The original 0.9.6 bounded scan (`d47c1f3`) counted visited pairs. It grouped
 predictors by joint mask too, and used process workers and packed blocks.
 It ran distance checks and effects after scanning. The later 0.9.6 path
 (`196b2f1`) added global pruning and predictor hierarchies. Current DBG
-cleaner production instead uses thread workers, a per-predictor eligibility
-loop, grouped dense fits and a variance bound. Each completed response
+cleaner production uses thread workers, packed eligibility, grouped fits
+and conservative variance bounds. Each completed response
 includes distance checks and any distal refits. Comparing progress lines
 alone cannot establish a speed change.
 

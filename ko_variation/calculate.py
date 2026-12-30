@@ -374,7 +374,8 @@ def main(argv=None):
                         "or visit all coarse pairs (none). Both retain representative gates.")
     p.add_argument("--coarse-retain", type=float,
                    help="Fraction of scorable coarse pairs retained by PC40 (default 0.10).")
-    p.add_argument("--null-backend", choices=("dense", "tree"))
+    p.add_argument("--null-backend", choices=("dense", "tree"),
+                   help="Default dense. Tree uses optional Numba contrasts and requires a separate run.")
     p.add_argument("--effect-backend", choices=("dense", "tree", "neighbour"),
                    help="Neighbour uses audited approximate effects with full-fit fallback")
     p.add_argument("--threads", type=int, default=1)

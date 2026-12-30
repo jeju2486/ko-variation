@@ -15,6 +15,16 @@ root=${ROOT:-$PWD}
 out=${OUT:-$root/kovar_output/$species}
 py=${KOVAR_PYTHON:-python}
 bp=${DISTAL_BP:-10000}
+backend=${NULL_BACKEND:-dense}
+case "$backend" in
+    dense) ;;
+    tree)
+        # Reuse a reviewed root if present, but keep calculated outputs separate.
+        saved="$out/prepared_inputs/${species}_core.rooted.treefile"
+        if [[ ! ${TREE:-} && ! ${RAW_TREE:-} && -f $saved ]]; then export TREE="$saved"; fi
+        out="$out/tree" ;;
+    *) echo "NULL_BACKEND must be dense or tree" >&2; exit 2 ;;
+esac
 
 export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
@@ -73,6 +83,7 @@ fi
     echo "[$(date -Is)] $mode | $run -> $results"
     echo "Rooted tree: $tree"
     "$py" -m ko_variation.calculate --features profiles --input "$run" --tree "$tree" \
-        --out "$results" --mode production --threads "${THREADS:-4}" --distal-bp "$bp" "$mode"
+        --out "$results" --search bounded --null-backend "$backend" --effect-backend dense \
+        --threads "${THREADS:-4}" --distal-bp "$bp" "$mode"
     "${visualise[@]}"
 } 2>&1 | tee "${tee_options[@]}" "$log"

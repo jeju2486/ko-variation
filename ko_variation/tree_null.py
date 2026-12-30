@@ -110,6 +110,11 @@ class TreeAlgebra:
     def from_newick(cls, path, samples, engine='numba'):
         root = kinship._NewickParser(Path(path).read_text().strip()).parse()
         kinship._assign_depths(root, 'error')
+        return cls.from_root(root, samples, engine)
+
+    @classmethod
+    def from_root(cls, root, samples, engine='numba'):
+        """Restrict a shared, read-only parsed tree to this ordered sample subset."""
         lookup = {name:i for i,name in enumerate(samples)}
         leaves = {v.name:v for v in kinship._walk_preorder(root) if v.is_leaf}
         if len(lookup)!=len(samples) or set(samples)-set(leaves):

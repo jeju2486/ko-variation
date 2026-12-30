@@ -2,12 +2,11 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from functools import lru_cache
 import hashlib
 import json
 from math import comb
 import sqlite3
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 
 import numpy as np
 import scipy
@@ -15,7 +14,8 @@ from scipy.special import chdtri
 from threadpoolctl import threadpool_limits
 
 from . import cleaner, glmm, profiles
-from .bounded_loci import VarianceBound
+from .bounded_loci import VarianceBound, refine_negative, row_counts
+from .conditional_nulls import ConditionalNulls
 from .dataset import fingerprints, output_dir, read_json
 from .discovery_execution import bounded_map
 from .discovery_store import atomic_json, digest, write_gzip
@@ -36,31 +36,65 @@ def component(y, x):
                    for f in sorted((y, x)))
 
 
-def candidates(groups, i, minimum, bounded, stats):
+class PackedCalls:
+    """Tile the exact four-cell check using disjoint observed zero and one sets."""
+
+    def __init__(self, groups, width, minimum):
+        self.bits = np.empty((len(groups), 2, width), dtype="u1")
+        for i, (pattern, _) in enumerate(groups):
+            for state, bits in enumerate((pattern.mask ^ pattern.bits, pattern.bits)):
+                self.bits[i, state] = np.frombuffer(bits.to_bytes(width, "little"), dtype="u1")
+        # Each state must support two cells. This cannot remove an eligible pair.
+        self.active = np.flatnonzero((row_counts(self.bits[:, 0]) >= 2*minimum) &
+                                     (row_counts(self.bits[:, 1]) >= 2*minimum))
+        self.minimum = minimum
+
+    def passing(self, i, stats):
+        end = self.active.searchsorted(i)
+        if end == len(self.active) or self.active[end] != i:
+            stats["candidate_visits"] = 0
+            return
+        stats["candidate_visits"] = int(end)
+        for start in range(0, end, 4096):
+            ids = self.active[start:min(start+4096, end)]
+            x = self.bits[ids]
+            counts = np.column_stack([row_counts(y & x[:, state])
+                                      for y in self.bits[i] for state in (0, 1)])
+            for k in np.flatnonzero(counts.min(axis=1) >= self.minimum):
+                yield int(ids[k]), tuple(counts[k].tolist())
+
+
+def scalar_passing(groups, i, minimum):
+    y = groups[i][0]
+    for j in range(i):
+        x = groups[j][0]
+        mask = y.mask & x.mask
+        u, v = y.bits & mask, x.bits & mask
+        both = (u & v).bit_count()
+        ny, nx = u.bit_count(), v.bit_count()
+        cells = (mask.bit_count()-ny-nx+both, nx-both, ny-both, both)
+        if min(cells) >= minimum:
+            yield j, cells
+
+
+def candidates(groups, i, minimum, bounded, stats, calls=None):
     """Only retain eligible predictors for this response, grouped by actual subset."""
     y, responses = groups[i]
     counts = Counter(f.locus for f in responses)
     jobs = defaultdict(lambda: defaultdict(list))
-    for j in range(i):
+    passing = calls.passing(i, stats) if calls is not None else scalar_passing(groups, i, minimum)
+    for j, cells in passing:
         x, predictors = groups[j]
         if len(counts) == 1 and all(f.locus in counts for f in predictors):
             continue
         mask = y.mask & x.mask
-        n = mask.bit_count()
-        if n < max(4, 4*minimum):
-            continue
-        u, v = y.bits & mask, x.bits & mask
-        both = (u & v).bit_count()
-        ny, nx = u.bit_count(), v.bit_count()
-        cells = (n-ny-nx+both, nx-both, ny-both, both)
-        if min(cells) < minimum or min(ny, nx, n-ny, n-nx) == 0:
-            continue
+        v = x.bits & mask
         stats["eligible_labels"] += sum(len(responses)-counts[b.locus] for b in predictors)
         jobs[mask][v, None if bounded else j].append((j, cells))
     return jobs
 
 
-def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, sub, eigen, stats):
+def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, nulls, mask, stats):
     """Check physical evidence per label. Identical designs share one signed refit."""
     effect = None
     for j, cells in pairs:
@@ -73,15 +107,20 @@ def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, su
                     stats["failed_labels"] += 1
                     yield row + [None]*(len(HEADER)-len(row))
                     continue
+                started = perf_counter_ns()
                 evidence = cleaner.distance(spans, a.locus, b.locus,
                                             positive, cutoff)
+                stats["distance_ns"] += perf_counter_ns()-started
                 stats[evidence[-1]] += 1
                 status, beta = "not_requested", None
                 if evidence[-1] == "distal":
                     if effect is None:
+                        started = perf_counter_ns()
+                        sub, eigen = nulls.effect_inputs(mask)
                         effect, _ = glmm.fit_logistic_mixed(
                             y, sub, covariates=x[:, None], kinship_eigensystem=eigen)
                         stats["effect_fits"] += 1
+                        stats["effect_ns"] += perf_counter_ns()-started
                     status = effect.status
                     if effect.converged:
                         beta = float(effect.beta[-1])
@@ -90,50 +129,46 @@ def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, su
                 yield row + [float(score.p_score), float(score.beta_score), *evidence, status, beta]
 
 
-def analyse(args, groups, spans, K, threshold, db):
+def analyse(args, groups, spans, K, threshold, db, samples=None):
     bounded = args.search == "bounded"
     if not bounded:
         groups = [(p, [label]) for p, labels in groups for label in labels]
     n = len(K)
     width = (n+7)//8
     cutoff = chdtri(1, threshold)
+    tree_path = args.tree if args.null_backend == "tree" else None
+    nulls = ConditionalNulls(K, samples, tree_path, bounded)
+    calls = PackedCalls(groups, width, args.min_cell_count) if bounded else None
 
     def packed(bits):
         return bits.to_bytes(width, "little")
 
-    def vector(bits):
-        return np.unpackbits(np.frombuffer(packed(bits), dtype="u1"), count=n, bitorder="little")
-
-    @lru_cache(maxsize=2)
-    def geometry(mask):
-        indices = np.flatnonzero(vector(mask))
-        sub = K[np.ix_(indices, indices)]
-        scale = sub.diagonal().mean()
-        if scale <= 0:
-            raise ValueError("Zero tree covariance on a callable subset")
-        sub /= scale
-        return indices, sub, glmm.prepare_kinship_eigensystem(sub)
-
     def response(i):
         stats, rows = Counter(), []
         pattern, labels = groups[i]
-        jobs = candidates(groups, i, args.min_cell_count, bounded, stats)
+        started = perf_counter_ns()
+        jobs = candidates(groups, i, args.min_cell_count, bounded, stats, calls)
+        stats["eligibility_ns"] = perf_counter_ns()-started
         for mask, predictors in jobs.items():
-            indices, sub, eigen = geometry(mask)
             ybits = pattern.bits & mask
-            y = vector(ybits)[indices]
-            fit, cache = glmm.fit_null_glmm(i, y, sub, kinship_eigensystem=eigen)
-            stats["null_fits"] += 1
+            indices, y, fit, cache = nulls.get(i, mask, ybits, stats)
+            started = perf_counter_ns()
             bound = VarianceBound(cache) if bounded and fit.converged else None
             keys = list(predictors)
             for start in range(0, len(keys), 256):
                 block = keys[start:start+256]
-                X = np.stack([vector(v)[indices] for v, _ in block])
+                raw = np.frombuffer(b"".join(packed(v) for v, _ in block), dtype="u1")
+                block_bits = np.unpackbits(raw.reshape(len(block), width), axis=1, count=n, bitorder="little")
+                X = np.ascontiguousarray(block_bits[:, indices])
                 if bound:
                     keep = ~bound.reject(X, cutoff)
                     stats["rejected_by_bound"] += int((~keep).sum())
                     block = [k for k, ok in zip(block, keep) if ok]
                     X = X[keep]
+                    if refine_negative(X, cache, cutoff, stats):
+                        stats["refinement_rejected"] += len(block)
+                        stats["rejected_by_bound"] += len(block)
+                        continue
                 if not block:
                     continue
                 if fit.converged:
@@ -146,8 +181,13 @@ def analyse(args, groups, spans, K, threshold, db):
                         continue
                     v = key[0]
                     test = hashlib.sha256(packed(mask)+packed(ybits)+packed(v)).hexdigest()
+                    stats["score_ns"] += perf_counter_ns()-started
                     rows.extend(expand(test, score, labels, predictors[key], groups, spans,
-                                       ybits & v, args.distal_bp, y, x, sub, eigen, stats))
+                                       ybits & v, args.distal_bp, y, x, nulls, mask, stats))
+                    started = perf_counter_ns()
+            stats["score_ns"] += perf_counter_ns()-started
+        if stats["null_fits"] + stats["null_cache_hits"] != len(jobs):
+            raise RuntimeError("Expected one null lookup per eligible joint sample subset")
         return i, json.dumps(stats), json.dumps(rows, allow_nan=False)
 
     db.execute("CREATE TABLE IF NOT EXISTS done (i INTEGER PRIMARY KEY, stats TEXT, hits TEXT)")
@@ -162,8 +202,13 @@ def analyse(args, groups, spans, K, threshold, db):
                 print(f"[conditional] {len(done)}/{len(groups)} responses", flush=True)
 
     stats = Counter()
-    for data, in db.execute("SELECT stats FROM done"):
-        stats.update(json.loads(data))
+    for i, data in db.execute("SELECT i, stats FROM done"):
+        # Older checkpoints visited every preceding predictor. Worker timings
+        # and subset cache counters stay in SQLite for --progress.
+        record = json.loads(data)
+        record.setdefault("candidate_visits", i)
+        stats.update({k: v for k, v in record.items() if not k.endswith("_ns")
+                      and k not in ("subset_hits", "subset_builds")})
 
     significant = set()
     status = HEADER.index("status")
@@ -197,11 +242,13 @@ def export_features(path, groups, families, analysis):
     write_gzip(path, header, sorted(rows()))
 
 
-def reset_profiles(out, previous):
+def reset_profiles(out, previous, backend="dense"):
     """Called under the calculation lock after validating inputs and tree."""
     if (out.is_symlink() or (out/"conditional_identity.json").is_symlink() or
             previous.get("revision") != 2 or previous.get("settings", {}).get("features") != "profiles"):
         raise ValueError("Only an existing Option C calculation can be replaced")
+    if previous["settings"].get("null_backend", "dense") != backend:
+        raise ValueError("Choose a separate output directory when changing null backend")
     names = ["conditional_summary.json", "conditional.tsv.gz", "conditional_features.tsv.gz"]
     names += [name+".partial" for name in names]
     names += ["conditional.sqlite"+suffix for suffix in ("", "-journal", "-shm", "-wal")]
@@ -229,9 +276,9 @@ def run(args):
     if args.min_cell_count < 1:
         raise ValueError("Conditional tests require a positive four-cell minimum")
     if (args.masked_calls or args.search == "hierarchy" or args.memory_gb is not None or
-            args.null_backend != "dense" or args.effect_backend != "dense" or
+            args.effect_backend != "dense" or
             args.bonferroni_tests is not None):
-        raise ValueError("DBG cleaner requires intrinsic masks, dense fits, automatic family size "
+        raise ValueError("DBG cleaner requires intrinsic masks, dense effects, automatic family size "
                          "and exhaustive or bounded search without --memory-gb")
     analysis = profiles.select(args.input, vars(args).pop("features", None))
     if fresh and analysis is None:
@@ -248,7 +295,14 @@ def run(args):
         settings["features"] = "profiles"
     identity = dict(revision=2 if analysis else 1, dataset=inputs, tree=digest(args.tree), settings=settings,
                     numpy=np.__version__, scipy=scipy.__version__,
-                    code=fingerprints("cleaner", "conditional", "profiles", "glmm", "kinship", "bounded_loci"))
+                    code=fingerprints("cleaner", "conditional", "conditional_nulls", "profiles",
+                                      "glmm", "kinship", "bounded_loci"))
+    if args.null_backend == "tree":
+        from .tree_null import numba
+        if numba is None:
+            raise ValueError("Tree nulls need Numba. Install with python -m pip install '.[tree]'")
+        identity["numba"] = numba.__version__
+        identity["code"].update(fingerprints("tree_null"))
     if args.resume and analysis is not None and completed_profiles(args.out, identity):
         print("[conditional] Reusing completed profile results")
         return 0
@@ -260,16 +314,17 @@ def run(args):
     del graph
     counts = Counter(f.kind for _, labels in groups for f in labels)
     kinds = ("carriage", "snp", "profile") if analysis else ("carriage", "allele", "marker")
+    print(f"[conditional] {args.null_backend} nulls, dense effects, {args.threads} workers", flush=True)
     print("[conditional] retained " + ", ".join(f"{counts[k]:,} {k}" for k in kinds), flush=True)
     tree = build_tree_covariance(args.tree, samples)
     if tree.details["n_tree_tips"] != len(samples):
         raise ValueError("Tree tips must match graph samples exactly")
     family = family_size(groups)
     threshold = args.alpha/max(1, family)
-    reset = reset_profiles if fresh else None
+    reset = (lambda out, old: reset_profiles(out, old, args.null_backend)) if fresh else None
     with output_dir(args.out, "conditional", identity, args.resume, reset=reset), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
-            stats = analyse(args, groups, spans, tree.K, threshold, db)
+            stats = analyse(args, groups, spans, tree.K, threshold, db, samples)
         features = args.out/"conditional_features.tsv.gz"
         export_features(features, groups, families, analysis)
         summary = dict(stats, samples=len(samples), retained_patterns=len(groups),

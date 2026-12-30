@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Conditional bounded Tool 1 shares covariance preparation by exact mask
+  and null fits by mask and restricted response. Packed tiles check four
+  cells. Progressive dense rejection preserves full candidate coverage.
+  Existing dense profiles keep revision 2. The separate experimental
+  `NULL_BACKEND=tree` path uses 0.9.5 tree contrasts and complement reuse.
+  Never combine nulls across sample sets. Inspect worker seconds and cache
+  counts with `--progress`. Conditional speedup and parity are unmeasured.
 - After DBG cleaner, Tool 1 calculates associations and Tool 2 visualises
   them. The legacy unitig workflow retains its historical numbering.
   The runner's read-only `--progress` reports committed conditional work

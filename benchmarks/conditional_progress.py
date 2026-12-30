@@ -9,17 +9,26 @@ import sqlite3
 
 def report(rows):
     counts = Counter()
-    maximum = 0
+    maximum = timed = 0
     for i, raw in rows:
         stats = json.loads(raw)
+        stats.setdefault("candidate_visits", i)  # Before margin pruning every earlier ID was visited.
         counts.update(stats)
-        counts["candidate_visits"] += i
+        timed += "eligibility_ns" in stats
         maximum = max(maximum, stats.get("null_fits", 0))
     n = len(rows)
     print(f"Responses {n:,}   |   null fits/response {counts['null_fits']/n:,.2f}   |   max {maximum:,}")
-    for key in ("candidate_visits", "eligible_labels", "null_fits", "rejected_by_bound",
-                "exact_scores", "distal", "effect_fits", "failed_effect_labels"):
+    keys = ["candidate_visits", "eligible_labels", "null_fits", "rejected_by_bound",
+            "exact_scores", "distal", "effect_fits", "failed_effect_labels"]
+    if timed:
+        keys.extend(("null_cache_hits", "subset_builds", "subset_hits", "complement_views",
+                     "tree_fallbacks", "refinement_rejected"))
+    for key in keys:
         print(f"  {key:22} {counts[key]:>14,}")
+    if timed:
+        print(f"Summed worker seconds for {timed:,}/{n:,} timed responses (overlapping workers)")
+        for phase in ("eligibility", "subset", "null", "null_reuse", "score", "distance", "effect"):
+            print(f"  {phase:22} {counts[phase+'_ns']/1e9:>14,.2f}")
 
 
 def main():

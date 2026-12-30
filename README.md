@@ -35,6 +35,8 @@ run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.
 Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading-progress)
 during a run. Use `--view-only` to update the figures without running Tool 1.
+Dense nulls remain the default. The [optional tree solver](docs/conditional.md#choosing-a-null-backend)
+uses `NULL_BACKEND=tree` and a separate calculation directory.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 
