@@ -376,7 +376,10 @@ def main(argv=None):
                    help="Neighbour uses audited approximate effects with full-fit fallback")
     p.add_argument("--threads", type=int, default=1)
     p.add_argument("--memory-gb", type=float, help="Complete-pattern search only")
-    p.add_argument("--resume", action="store_true")
+    restart = p.add_mutually_exclusive_group()
+    restart.add_argument("--resume", action="store_true")
+    restart.add_argument("--fresh", action="store_true", default=argparse.SUPPRESS,
+                         help="Replace previous Option C calculation products after validating inputs")
     args = p.parse_args(argv)
     if args.mode and (args.search or args.null_backend or args.effect_backend):
         p.error("Use --mode alone or specify the individual search and backend options")
@@ -402,6 +405,8 @@ def main(argv=None):
         return run_conditional(args)
     if hasattr(args, "features"):
         p.error("--features requires a DBG cleaner input")
+    if hasattr(args, "fresh"):
+        p.error("--fresh requires DBG cleaner profiles")
     tree = "tree" in (args.null_backend, args.effect_backend)
     if tree:
         from .tree_null import compiled_contrasts

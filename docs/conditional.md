@@ -26,7 +26,25 @@ child identify the same dataset. The compact runner combines both commands.
 
 ```sh
 DBG_RUN=cleaner-output TREE=rooted.nwk bash examples/run_kovar.sh mydataset
+DBG_RUN=cleaner-output TREE=rooted.nwk bash examples/run_kovar.sh mydataset --re-run
 ```
+
+The first command **starts fresh**. It replaces the previous Option C
+calculation and checkpoint after input validation, refreshes the generated
+matrix files after calculation and starts a new log. The second command
+reuses compatible completed results or continues from saved responses,
+refreshes the matrix and appends to the log. It stops if no prior run is
+available or the inputs, tree or calculation settings have changed.
+The thread count can change. The Bash runner uses `flock` to prevent
+concurrent runs in one output directory.
+
+The default paths are `$OUT/results/`, `$OUT/view/matrix.html` and
+`$OUT/calculation.log`. Input hashes stay in metadata. Use a separate
+`OUT` to keep different runs side by side. A fresh run replaces only
+known calculation and view files. It leaves unrelated files, prepared
+inputs and older tagged directories alone. When the new results directory
+is absent, `--re-run` also looks for the matching historical tagged calculation.
+Set `RESULTS` to select an explicit calculation directory.
 
 The Bash runner accepts a rooted Newick tree via `TREE`. With no tree
 override it reuses `$OUT/prepared_inputs/<species>_core.rooted.treefile`
@@ -37,10 +55,11 @@ IQ-TREE file, even if the old prepared tree exists. Explicit `TREE` takes
 priority. A missing explicit path is an error.
 
 For raw input only, the runner uses Biopython (`python -m pip install biopython`)
-to midpoint-root the tree and caches the result by source file hash in
-`$OUT/prepared_inputs/`. It requires matching sample IDs and keeps every tip.
+to midpoint-root the tree and caches the result in
+`$OUT/prepared_inputs/<species>_core.midpoint.treefile`. A JSON sidecar
+records the source and rooted tree hashes. It requires matching sample IDs and keeps every tip.
 Check that midpoint rooting suits the analysis. Supply a reviewed root with
-`TREE` when available. A changed tree requires a fresh `RESULTS` directory.
+`TREE` when available. A changed tree requires a fresh calculation.
 
 Without `DBG_RUN`, the runner uses `$ROOT/dbg_cleaner_output/mydataset/`
 directly. If this stable run is incomplete or includes unitigs, the runner
@@ -50,16 +69,15 @@ a particular run or its `graph/` child.
 
 Keep the cleaner receipt `.dbg-cleaner.json` when copying a run. If present,
 KOVAR checks completed stages and compares the graph and analysis files it
-uses against the recorded checksums. Stable runs include a short input
-hash in the default result directory name. Changed data or filter settings
-therefore start separate results. Historical timestamped runs keep their
-existing names. Reuse still requires the same tree and calculation settings.
+uses against the recorded checksums.
 
 `ROOT` defaults to the current directory. Set `OUT`, `RESULTS`, `THREADS`,
-`DISTAL_BP` or `KOVAR_PYTHON` to override the defaults. The runner resumes
-matching profile results and creates a fresh view directory.
+`DISTAL_BP` or `KOVAR_PYTHON` to override the defaults.
 
-Add `--resume` to the calculation to continue. For a paired comparison, use `--mode reference`
+For direct commands, `kovar-calculate` still requires an empty directory,
+`--resume` to reuse saved work or `--fresh` to replace a profile run.
+`kovar-visualise --refresh` replaces a recognised profile view.
+For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
 An input containing a Tool 1 manifest follows the existing legacy workflow.
 Otherwise `graph.json` selects this experimental branch. Both conditional modes

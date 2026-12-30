@@ -197,8 +197,35 @@ def export_features(path, groups, families, analysis):
     write_gzip(path, header, sorted(rows()))
 
 
+def reset_profiles(out, previous):
+    """Called under the calculation lock after validating inputs and tree."""
+    if (out.is_symlink() or (out/"conditional_identity.json").is_symlink() or
+            previous.get("revision") != 2 or previous.get("settings", {}).get("features") != "profiles"):
+        raise ValueError("Only an existing Option C calculation can be replaced")
+    names = ["conditional_summary.json", "conditional.tsv.gz", "conditional_features.tsv.gz"]
+    names += [name+".partial" for name in names]
+    names += ["conditional.sqlite"+suffix for suffix in ("", "-journal", "-shm", "-wal")]
+    for name in names:
+        (out/name).unlink(missing_ok=True)
+
+
+def completed_profiles(out, identity):
+    summary = out/"conditional_summary.json"
+    if not summary.is_file():
+        return False
+    with output_dir(out, "conditional", identity, resume=True):
+        info = read_json(summary)
+        exports = (("conditional.tsv.gz", "associations_digest"),
+                   ("conditional_features.tsv.gz", "features_digest"))
+        return (info.get("features") == "profiles" and
+                info.get("dataset") == identity["dataset"]["graph.json"] and
+                all((out/name).is_file() and digest(out/name) == info.get(key)
+                    for name, key in exports))
+
+
 def run(args):
     started = perf_counter()
+    fresh = vars(args).pop("fresh", False)
     if args.min_cell_count < 1:
         raise ValueError("Conditional tests require a positive four-cell minimum")
     if (args.masked_calls or args.search == "hierarchy" or args.memory_gb is not None or
@@ -207,11 +234,26 @@ def run(args):
         raise ValueError("DBG cleaner requires intrinsic masks, dense fits, automatic family size "
                          "and exhaustive or bounded search without --memory-gb")
     analysis = profiles.select(args.input, vars(args).pop("features", None))
-    graph = read_json(args.input/"graph.json")
+    if fresh and analysis is None:
+        raise ValueError("--fresh requires DBG cleaner profiles")
+    graph = None
     if analysis is None:
+        graph = read_json(args.input/"graph.json")
         inputs = cleaner.inputs(args.input, graph)
     else:
         inputs = profiles.input_hashes(args.input)
+    settings = {k: v for k, v in vars(args).items() if k not in
+                ("input", "out", "tree", "resume", "threads")}
+    if analysis is not None:
+        settings["features"] = "profiles"
+    identity = dict(revision=2 if analysis else 1, dataset=inputs, tree=digest(args.tree), settings=settings,
+                    numpy=np.__version__, scipy=scipy.__version__,
+                    code=fingerprints("cleaner", "conditional", "profiles", "glmm", "kinship", "bounded_loci"))
+    if args.resume and analysis is not None and completed_profiles(args.out, identity):
+        print("[conditional] Reusing completed profile results")
+        return 0
+    if graph is None:
+        graph = read_json(args.input/"graph.json")
     samples, groups, spans = cleaner.load(args.input, args.min_maf, graph, analysis=analysis)
     families = {key: info["family"] for key, info in graph["loci"].items()}
     markers = len(graph.get("markers", {}))
@@ -224,14 +266,8 @@ def run(args):
         raise ValueError("Tree tips must match graph samples exactly")
     family = family_size(groups)
     threshold = args.alpha/max(1, family)
-    settings = {k: v for k, v in vars(args).items() if k not in
-                ("input", "out", "tree", "resume", "threads")}
-    if analysis is not None:
-        settings["features"] = "profiles"
-    identity = dict(revision=2 if analysis else 1, dataset=inputs, tree=digest(args.tree), settings=settings,
-                    numpy=np.__version__, scipy=scipy.__version__,
-                    code=fingerprints("cleaner", "conditional", "profiles", "glmm", "kinship", "bounded_loci"))
-    with output_dir(args.out, "conditional", identity, args.resume), threadpool_limits(limits=1):
+    reset = reset_profiles if fresh else None
+    with output_dir(args.out, "conditional", identity, args.resume, reset=reset), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
             stats = analyse(args, groups, spans, tree.K, threshold, db)
         features = args.out/"conditional_features.tsv.gz"

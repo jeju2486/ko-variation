@@ -21,7 +21,9 @@ kovar-visualise --input cleaner-run --results results --out view
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
-run with an analysis directory. Older graph-only datasets retain the
+run with an analysis directory. **It starts fresh by default.** Add
+`--re-run` to reuse compatible results or resume an interrupted calculation.
+Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 
 ## Legacy unitig workflow

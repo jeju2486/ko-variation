@@ -6,6 +6,7 @@ from importlib.resources import files
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from scipy.ndimage import label, find_objects
@@ -221,7 +222,26 @@ def render(args, n, summary, annotations, features=None):
             page.write(json.dumps(cell, separators=(",", ":")).replace("<", "\\u003c")+",\n")
         page.write(after.replace("/*DETAILS*/", json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")))
     atomic_json(args.out/"visualisation.json", meta)
-    print(f"[visualise] {shown:,} fitted pairs, {failed:,} failed fits in view. {args.out/'matrix.html'}")
+    if not getattr(args, "refresh", False):
+        print(f"[visualise] {shown:,} fitted pairs, {failed:,} failed fits in view. {args.out/'matrix.html'}")
+
+
+def refresh_profiles(args, summary, features):
+    """Publish just the four generated files, leaving unrelated files untouched."""
+    out = args.out
+    if out.is_symlink() or summary.get("features") != "profiles":
+        raise ValueError("--refresh requires an Option C view in a regular directory")
+    out.mkdir(parents=True, exist_ok=True)
+    previous = out/"visualisation.json"
+    if any((out/name).exists() for name in VIEW_FILES):
+        if not previous.is_file() or not read_json(previous).get("profiles"):
+            raise ValueError(f"Refusing to replace an unrecognised view in {out}")
+    with TemporaryDirectory(dir=out) as tmp:
+        staged = argparse.Namespace(**vars(args))
+        staged.out = Path(tmp)
+        render(staged, max(1, len(features)), summary, True, features)
+        for name in ("bins.tsv.gz", "regions.tsv.gz", "matrix.html", "visualisation.json"):
+            (Path(tmp)/name).replace(out/name)
 
 
 def main(argv=None):
@@ -229,6 +249,7 @@ def main(argv=None):
     version_option(p)
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
+    p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
     p.add_argument("--region", help="Zero-based row and column ranges, e.g. 0:300,500:900 (ends excluded)")
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
@@ -264,8 +285,13 @@ def main(argv=None):
                 digest(args.results/"conditional.tsv.gz") != summary["associations_digest"]):
             raise ValueError("Conditional graph or result files do not match the calculation")
         # Keep a blank canvas for a graph with no variable features.
-        render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
+        if args.refresh:
+            refresh_profiles(args, summary, list(records(features)))
+        else:
+            render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
         return 0
+    if args.refresh:
+        p.error("--refresh requires a DBG cleaner profile calculation")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")
     if summary["dataset"] not in (dataset_key(info), digest(args.input/"manifest.json")):

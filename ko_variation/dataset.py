@@ -82,14 +82,18 @@ def compatible(previous, current):
 
 
 @contextmanager
-def output_dir(out, name, identity, resume):
+def output_dir(out, name, identity, resume, *, reset=None):
     out.mkdir(exist_ok=True, parents=True)
     path = out / (name+"_identity.json")
-    if not (resume and path.is_file()) and any(not incidental(p) for p in out.iterdir()):
+    existing = (resume or reset is not None) and path.is_file()
+    if not existing and any(not incidental(p) for p in out.iterdir()):
         raise ValueError(f"Use an empty output directory or resume a {name} run")
     with closing(sqlite3.connect(out / ".coordinator.sqlite", timeout=0)) as lock:
         lock.execute("BEGIN EXCLUSIVE")
-        if path.exists():
+        if reset and path.is_file():
+            reset(out, read_json(path))
+            atomic_json(path, identity)
+        elif path.exists():
             if not compatible(read_json(path), identity):
                 raise ValueError(f"Incompatible {name} inputs, settings or revision. Use a fresh directory.")
         else:

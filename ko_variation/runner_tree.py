@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from .discovery_store import digest
+from .dataset import read_json
+from .discovery_store import atomic_json, digest
 
 
 def required(path):
@@ -29,9 +30,17 @@ def select_tree(root, out, species, graph, rooted="", raw=""):
     if source is None:
         raise ValueError(f"No rooted tree at {saved} or IQ-TREE file at {candidates[0]} "
                          f"or {candidates[1]}. Set TREE to a rooted tree or RAW_TREE to an IQ-TREE file.")
-    cached = prep/f"{species}_core.midpoint-{digest(required(source))[:16]}.treefile"
+    source_hash = digest(required(source))
+    cached = prep/f"{species}_core.midpoint.treefile"
+    receipt = cached.with_suffix(".json")
     if cached.exists():
-        return required(cached)
+        if not receipt.is_file():
+            raise ValueError(f"Unmanaged tree at {cached}. Set TREE to use it explicitly.")
+        record = read_json(receipt)
+        if record.get("rooted") != digest(cached):
+            raise ValueError(f"Modified tree at {cached}. Set TREE to use it explicitly.")
+        if record.get("source") == source_hash:
+            return required(cached)
 
     try:
         from Bio import Phylo
@@ -58,4 +67,5 @@ def select_tree(root, out, species, graph, rooted="", raw=""):
         path = Path(tmp)/cached.name
         Phylo.write(tree, path, "newick", format_branch_length="%0.15g")
         path.replace(cached)
+        atomic_json(receipt, {"source": source_hash, "rooted": digest(cached)})
     return cached

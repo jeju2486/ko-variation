@@ -7,6 +7,9 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- The Option C Bash runner starts fresh by default with stable `results/`,
+  `view/` and `calculation.log` outputs. Use `--re-run` to reuse compatible
+  exports or resume incomplete work. Checkpoint identities retain input hashes.
 - The compact DBG cleaner runner can midpoint-root a matching raw IQ-TREE
   file with Biopython when no prepared tree exists. Use `TREE` to supply a
   reviewed root or `RAW_TREE` to select the raw input. No Tool 1 step is needed.
