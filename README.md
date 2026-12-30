@@ -19,7 +19,10 @@ kovar-calculate --features profiles --input cleaner-run --tree rooted.nwk --out 
 kovar-visualise --input cleaner-run --results results --out view
 ```
 
-Use either the run directory or its `graph/` child. Open `view/matrix.html`.
+Use either the run directory or its `graph/` child. Open `view/matrix.html`
+for the interactive consensus map and `view/paper.svg` for the six-panel
+vector figure. To [refresh only the figures](docs/conditional.md#offline-matrix)
+from completed Option C results, run just the last command with `--refresh`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
 run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.

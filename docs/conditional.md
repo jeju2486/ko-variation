@@ -182,20 +182,62 @@ the latest invocation.
 
 ## Offline matrix
 
-Open `view/matrix.html`. Tool 3 displays signed distal fits by feature,
-ordered by family, locus, kind and ID. The zero-based row order in
-`conditional_features.tsv.gz` supplies the axis ranks and the numeric IDs
-in `bins.tsv.gz`. The ranks do not represent genomic positions. Inspect
-the feature pairs and components for each bin. The family table counts
-distinct test IDs within each family pair. The matrix counts feature labels.
-The same physical locus can contribute several labels. The Option C feature
-table includes callable and positive counts, `sites` as column/base pairs,
-and `source_alleles` for lookup in `graph.json`. Expand a feature in the
-offline view to inspect its source. Joint N is the pair's observation count.
-Use `--region`,
-`--bins` and `--detail-limit` to control the view. The legacy `--index` option
-is unavailable. Resume older conditional runs once to export the feature
-table and result hashes without repeating completed responses.
+To update **only Tool 3** on a completed Option C run, use the same cleaner
+input and calculation directory. The viewer checks the original digests.
+Keep that cleaner run intact while developing a new graph.
+
+```sh
+python -m ko_variation.visualise --input cleaner-output \
+  --results conditional-run --out view --refresh
+```
+
+**Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
+one of six layers, search by family, locus or feature, and drag to zoom.
+Hover to preview a fitted pair on the ring and both neighbourhoods. Click
+to pin it, then click the same cell to cycle through its associations.
+The arrows step through the selection. Expand the details for the original
+predictor and response, alignment columns, source alleles and test ID.
+Joint N counts samples used in the fit. The displayed gap is the minimum
+parent CDS gap defined above. The PNG button saves the current map.
+
+**Paper figure.** `view/paper.svg` contains six panels with editable vector
+text and a shared scale. It uses the original command's region and resolution,
+independent of browser filters. Gene denotes carriage and profile denotes
+an observed combination of retained sites. In the full map, positive
+coefficients occupy the upper triangle and negative coefficients the lower.
+The axes encode position, not model direction. A cell shows the largest
+absolute fitted β for each sign. Both signs can share a coarse cell and
+are drawn as separate triangles. Colours saturate at ±4. Exact coefficients
+remain available in the results. Blank cells have no displayed estimate.
+Panels can differ in callable samples and can share tests.
+
+**Coordinates.** Tool 3 derives the DBG cleaner 0.4 consensus slots from
+the matched graph. The optional preview and cleaner installation are unnecessary.
+All features of a locus share a rank. Dashed breaks separate segments.
+Alternative routes can occupy adjacent display slots without co-occurring.
+The ring implies neither physical distance nor circularity. Display ranks
+start at one. `locus_order.tsv.gz` and `--region` use zero-based ranks.
+Use `--region rowStart:rowStop,colStart:colStop` with exclusive stops.
+Ranks include loci without retained features. Loci with missing or
+ambiguous positions have blank ranks. The unplaced list and `unplaced.tsv.gz`
+cover all successful distal labels with either endpoint off the map,
+independently of the requested region.
+
+**Counts and limits.** The explorer groups identical test IDs at the same
+two loci and keeps their alternative labels in the details. Family summaries
+count distinct test IDs per family pair. `bins.tsv.gz` counts labels in
+their displayed orientation, with numeric feature IDs indexing zero-based
+rows of `conditional_features.tsv.gz`. `regions.tsv.gz` describes connected
+occupied bins at that resolution. Use `--bins` to change the maximum bins
+per axis. Above `--detail-limit` (default 50,000 mapped labels), the explorer
+retains only each layer's peak per sign and bin. Zoom and search then
+operate on these representatives. The off-axis list embeds up to the same
+limit separately. The full unplaced export and the paper figure are unaffected.
+
+Older full-allele runs retain the feature-ranked viewer, ordered by family,
+locus, kind and ID. The legacy `--index` option is unavailable for conditional
+results. Older runs without exported feature tables or hashes still require
+a compatible resume to create them.
 
 The graph and dense covariance are held in memory. Distinct callable
 intersections can require many dense decompositions and null fits. Pair

@@ -18,6 +18,8 @@ from .discovery_store import digest, write_gzip, atomic_json
 
 VIEW_FILES = {"matrix.html", "bins.tsv.gz", "regions.tsv.gz", "visualisation.json"}
 VIEW_FILES.update({name + ".partial" for name in VIEW_FILES})
+PROFILE_FILES = ("paper.svg", "locus_order.tsv.gz", "unplaced.tsv.gz")
+PROFILE_PRODUCTS = VIEW_FILES.union(PROFILE_FILES, (name+".partial" for name in PROFILE_FILES))
 
 
 def region(text, n):
@@ -95,10 +97,21 @@ def conditional_rows(results, features):
 
 
 def render(args, n, summary, annotations, features=None):
+    view = None
+    args.out.mkdir(parents=True, exist_ok=True)
+    products = PROFILE_PRODUCTS if summary.get("features") == "profiles" else VIEW_FILES
+    if any((args.out/name).exists() for name in products):
+        raise ValueError("View products already exist. Choose another output directory.")
+    if features is not None and summary.get("features") == "profiles":
+        from .profile_view import ProfileMap
+        view = ProfileMap(args, features)
+        n = max(1, len(view.order))
     rows, cols = region(args.region, n)
     if features is not None:
-        rank = range(n)
+        rank = view.rank if view else range(n)
         items = conditional_rows(args.results, features)
+        if view:
+            items = view.placed(items)
     else:
         rank = np.empty(n, dtype=int)
         for r in records(args.input/"genomic_order.tsv.gz"):
@@ -114,12 +127,15 @@ def render(args, n, summary, annotations, features=None):
     provenance = {}
     signed = np.zeros((2, height, width))
     endpoints = np.full((2, height, width, 2), -1, dtype=np.int64)
-    pairs = [] if annotations and args.detail_limit else None
+    pairs = [] if not view and annotations and args.detail_limit else None
     for item in items:
         u, v = int(item["predictor_locus"]), int(item["response_locus"])
         a, b = int(rank[u]), int(rank[v])
         cells = set()
-        for i, j in ((a,b), (b,a)):
+        positions = ((a,b), (b,a))
+        if view and item["beta_status"] == "OK":
+            positions = [tuple(sorted((a,b), reverse=float(item["beta"]) < 0))]
+        for i, j in positions:
             if rows[0] <= i < rows[1] and cols[0] <= j < cols[1]:
                 cells.add(((i-rows[0])*height//(rows[1]-rows[0]),
                            (j-cols[0])*width//(cols[1]-cols[0])))
@@ -132,6 +148,8 @@ def render(args, n, summary, annotations, features=None):
         if not math.isfinite(value):
             raise ValueError("Nonfinite effect reported as OK")
         shown += 1
+        if view:
+            view.add(item, next(iter(cells)), value)
         if pairs is not None:
             if shown > args.detail_limit:
                 pairs = None
@@ -159,7 +177,7 @@ def render(args, n, summary, annotations, features=None):
             count[cell] += 1
             total[cell] += value
 
-    # Components are descriptive, resolution-dependent and include mirrored bins.
+    # Components are descriptive and resolution-dependent.
     components, regions = label(count > 0)
     families = {}
     if features is not None:
@@ -188,9 +206,6 @@ def render(args, n, summary, annotations, features=None):
                    int(approximate[i,j]), float(measured[i,j]/count[i,j]), int(components[i,j]),
                    *provenance[i,j], *(families.get(k,"") for k in detail[i,j,:2]), *sign_fields(i,j))
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    if any((args.out/name).exists() for name in VIEW_FILES):
-        raise ValueError("View products already exist. Choose another output directory.")
     write_gzip(args.out/"bins.tsv.gz", ["row", "column", "count", "mean_beta", "peak_beta",
                "peak_predictor", "peak_response", "min_gap_bp", "measured", "unknown", "unchecked",
                "positive", "negative", "approximate", "mean_measured", "region", "peak_method",
@@ -212,8 +227,13 @@ def render(args, n, summary, annotations, features=None):
                 associations=summary["associations_digest"])
     if features is not None:
         meta.update(conditional=True, features=summary["features_digest"])
-        if summary.get("features") == "profiles":
-            meta["profiles"] = True
+    if view:
+        view.write(meta)
+        atomic_json(args.out/"visualisation.json", meta)
+        if not args.refresh:
+            print(f"[visualise] {shown:,} mapped labels, {view.unplaced:,} unplaced. "
+                  f"{args.out/'matrix.html'} and {args.out/'paper.svg'}")
+        return
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
     before, after = template.split("/*TILES*/")
     with (args.out/"matrix.html").open("w", encoding="utf8") as page:
@@ -227,21 +247,25 @@ def render(args, n, summary, annotations, features=None):
 
 
 def refresh_profiles(args, summary, features):
-    """Publish just the four generated files, leaving unrelated files untouched."""
+    """Publish only recognised view products, leaving unrelated files untouched."""
     out = args.out
     if out.is_symlink() or summary.get("features") != "profiles":
         raise ValueError("--refresh requires an Option C view in a regular directory")
     out.mkdir(parents=True, exist_ok=True)
     previous = out/"visualisation.json"
-    if any((out/name).exists() for name in VIEW_FILES):
-        if not previous.is_file() or not read_json(previous).get("profiles"):
+    if any((out/name).exists() for name in PROFILE_PRODUCTS):
+        info = read_json(previous) if previous.is_file() else {}
+        if not info.get("profiles"):
             raise ValueError(f"Refusing to replace an unrecognised view in {out}")
+        if not info.get("consensus_order") and any((out/name).exists() for name in PROFILE_FILES):
+            raise ValueError(f"Refusing to overwrite unrelated files in {out}")
     with TemporaryDirectory(dir=out) as tmp:
         staged = argparse.Namespace(**vars(args))
         staged.out = Path(tmp)
         render(staged, max(1, len(features)), summary, True, features)
-        for name in ("bins.tsv.gz", "regions.tsv.gz", "matrix.html", "visualisation.json"):
+        for name in ("bins.tsv.gz", "regions.tsv.gz", *PROFILE_FILES, "matrix.html", "visualisation.json"):
             (Path(tmp)/name).replace(out/name)
+    print(f"[visualise] {out/'matrix.html'} and {out/'paper.svg'}")
 
 
 def main(argv=None):
@@ -250,11 +274,11 @@ def main(argv=None):
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
-    p.add_argument("--region", help="Zero-based row and column ranges, e.g. 0:300,500:900 (ends excluded)")
+    p.add_argument("--region", help="Zero-based rows,columns (Option C consensus ranks), e.g. 0:300,500:900 (ends excluded)")
     p.add_argument("--bins", type=int, default=768, help="Maximum bins per axis, 1 to 768")
     p.add_argument("--index", type=Path, help="Create or reuse an optional SQLite index of distal rank tiles")
     p.add_argument("--detail-limit", type=int, default=50000,
-                   help="Embed family and feature details up to this many fits (0 disables)")
+                   help="Full details up to this many fits (Option C always keeps layer peaks)")
     args = p.parse_args(argv)
     if args.detail_limit < 0:
         p.error("--detail-limit cannot be negative")

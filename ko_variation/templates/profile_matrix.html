@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KOVAR · Distal associations</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#193344;--sub:#506473;--line:#d4dfe5;--field:#f2f5f7;--active:#007567}
+body{margin:0 auto;max-width:1190px;padding:22px 30px;color:var(--ink);background:white;
+ font:15px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+header{justify-content:space-between;padding-bottom:15px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 9px}
+small,.muted,footer{font-size:13px;color:var(--sub)}
+button,select,input,.link{color:var(--ink);background:white;border:1px solid #a6b8c7;padding:7px 10px;
+ font:inherit;border-radius:6px;max-width:100%}
+button,select,summary{cursor:pointer}button:hover,.link:hover{background:var(--field)}
+button:disabled{opacity:.45;cursor:default}
+a{color:var(--active)}.link{text-decoration:none}
+#overview{display:grid;grid-template-columns:138px minmax(0,1fr);align-items:center;gap:20px;
+ background:var(--field);border-radius:10px;padding:6px 20px 6px 8px}
+#ring{width:100%;display:block}
+.track{display:grid;grid-template-columns:minmax(80px,22%) 1fr;align-items:center;gap:10px;margin:7px 0}
+.slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:2px}
+.slot,.track b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.slot{text-align:center;padding:5px 1px;background:#dce5eb;border-radius:3px}
+.slot.focus{color:white;background:var(--active);font-weight:600}
+nav{margin:15px 0 10px}
+input{width:200px}#counts{margin-left:auto}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(255px,29%);gap:22px}
+figure{margin:0;min-width:0}#plot{width:100%;display:block;touch-action:none;cursor:crosshair}
+aside{align-self:start;min-width:0;border-left:1px solid var(--line);padding:14px 0 10px 20px}
+#pair{font-size:18px;font-weight:600;overflow-wrap:anywhere}
+#effect{font-weight:650;font-size:30px;margin:9px 0 2px;letter-spacing:-.03em}
+.step{margin:12px 0}.step button{min-width:40px}
+details{padding:11px 0;border-top:1px solid var(--line);margin-top:12px}
+summary{font-weight:550}#provenance{white-space:pre-line;overflow-wrap:anywhere;font-size:13px}
+#bar{height:10px;margin:9px 0 2px}.ticks{display:flex;justify-content:space-between;margin-bottom:10px}
+#legend{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+#limits:not(:empty){margin:10px 0;padding:9px;background:#fff6dd;border-radius:6px}
+#offList{padding:8px 0;overflow-wrap:anywhere}
+#offList button{display:block;text-align:left;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0}
+#offList button[aria-pressed=true]{background:#d7f3ee}
+#offList span{display:block;color:var(--sub);font-size:13px}
+footer{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed}
+th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;text-align:left}
+@media(max-width:790px){body{padding:14px}main{display:block}aside{border:none;padding:16px 0 0}
+#overview{grid-template-columns:106px minmax(0,1fr);gap:8px;padding:4px 8px}
+#counts{margin:0}.track{display:block}.slots{grid-template-columns:repeat(5,minmax(0,1fr))}
+.slot:nth-child(-n+2),.slot:nth-child(n+8){display:none}.slot{font-size:11px}}
+@media(pointer:coarse){button,select,input{min-height:44px}}
+</style>
+<header><h1>KOVAR &nbsp; / &nbsp; Distal associations</h1>
+<div class="row"><a class="link" href="paper.svg" download>Six-panel SVG</a>
+<button id="save">Current map PNG</button></div></header>
+<section id="overview" aria-label="Linked genomic positions">
+<svg id="ring" viewBox="0 0 140 140" role="img" aria-label="DBG cleaner consensus segments"></svg>
+<div><small>DBG cleaner &nbsp; · &nbsp; Consensus locus order</small>
+<div class="track" id="x"></div><div class="track" id="y"></div></div>
+</section>
+<nav aria-label="Map controls">
+<label>Layer &nbsp;<select id="layer"><option value="-1">All pairs</option></select></label>
+<select aria-label="Association placement" id="placement"><option value="map">Mapped</option><option value="off">Unplaced</option></select>
+<input type="search" id="search" placeholder="Family, locus or feature" aria-label="Find a family, locus or feature">
+<small id="counts"></small>
+</nav>
+<div id="limits" role="status"></div>
+<main>
+<figure>
+<div id="mapped">
+<canvas id="plot" aria-label="Signed associations by relative genomic position. Use previous and next to inspect pairs."></canvas>
+<div class="row"><button id="back" disabled>Zoom out</button><button id="reset" disabled>Full view</button>
+<small>Drag to zoom. Click to pin a pair. Click again to cycle through the cell.</small></div>
+</div>
+<div id="unmapped" hidden>
+<h2>At least one locus lacks a unique consensus position</h2>
+<a href="unplaced.tsv.gz" download>Download all unplaced associations</a>
+<div id="offList"></div><div class="row"><button id="older">Previous page</button>
+<small id="page"></small><button id="newer">Next page</button></div>
+</div>
+</figure>
+<aside>
+<h2 id="heading">Selected association</h2>
+<div id="pair"></div><div id="effect"></div><div id="gap"></div><small id="joint"></small>
+<div class="row step"><button id="prev" aria-label="Previous association">←</button>
+<small id="index" aria-live="polite"></small><button id="next" aria-label="Next association">→</button></div>
+<div class="muted" id="cell"></div>
+<details id="source"><summary>Feature and fit details</summary><div id="provenance"></div></details>
+<div id="legend"><b>Signed coefficient (β)</b>
+<div id="bar"></div><div class="ticks muted"><span>≤−4</span><span>−2</span><span>0</span><span>+2</span><span>≥+4</span></div>
+<div class="muted" id="key"></div></div>
+</aside>
+</main>
+<details id="families"><summary>Family pairs and distinct tests</summary>
+<div id="familyBody"></div></details>
+<footer id="notes"></footer>
+<script>
+"use strict";
+const data=/*PROFILE_DATA*/;
+const {meta:m,order,features}=data;
+const $=id=>document.getElementById(id), put=(id,s)=>$(id).textContent=s;
+const fmt=n=>n.toLocaleString("en-US"), signed=b=>(b>0?"+":"")+Number(b.toPrecision(4));
+const cut=m.segments, axis=m.placed_loci, all=[...m.rows,...m.columns];
+const plot=$("plot"), base=document.createElement("canvas");
+const colour=m.palette, labels={carriage:"Carriage",profile:"Profile",snp:"SNP"};
+const fallback="#506473", ink="#193344", active="#007567";
+const toRGB=hex=>hex.slice(1).match(/../g).map(x=>parseInt(x,16));
+const palette=colour.map(toRGB);
+function paint(beta){
+  const end=palette[beta<0?0:2], t=Math.min(1,Math.abs(beta)/m.scale);
+  return "rgb("+palette[1].map((v,i)=>Math.round(v+t*(end[i]-v))).join(",")+")";
+}
+function element(tag,text,cls){
+  const e=document.createElement(tag);
+  if(text!==undefined)e.textContent=text;
+  if(cls)e.className=cls;
+  return e;
+}
+function short(f){
+  const tag=f.family||f.locus;
+  if(f.kind==="carriage")return tag+" · carriage";
+  const sites=f.sites||"";
+  let value=f.kind==="profile"?sites.replace(/[0-9]+:|,/g,""):sites;
+  if(value.length>19)value=value.slice(0,16)+"…";
+  return tag+" · "+labels[f.kind]+" "+(value||f.feature);
+}
+function explain(f){
+  return [f.family,f.locus,labels[f.kind]+" "+f.feature,
+    f.sites&&"Alignment sites  "+f.sites,
+    f.n_callable&&"Callable  "+f.n_callable+"   Positive  "+f.n_positive,
+    f.source_alleles&&"Source alleles  "+f.source_alleles].filter(Boolean).join("\n");
+}
+for(const [i,name] of m.layers.entries())$("layer").add(new Option(name,i));
+$("placement").options[1].text="Unplaced ("+fmt(m.unplaced)+")";
+$("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
+put("notes","Only successful distal refits are shown. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
+  "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
+  "The ring represents relative order, with breaks between segments. It does not establish circularity or physical distance. "+
+  fmt(m.unplaced_loci)+" loci lack a unique position. Failed effect labels in view: "+fmt(m.failed)+
+  " mapped, "+fmt(m.failed_unplaced)+" unplaced.");
+if(!m.fits&&m.unplaced)$("placement").value="off";
+let bounds=all,historyStack=[],off=false,items=[],cells=new Map(),selected=null,preview=null;
+let size,edge,side,cols,rows,drag=null,offset=0;
+const perPage=12;
+function track(id,rank){
+  const row=$(id),title=id.toUpperCase()+" · ";
+  row.replaceChildren();
+  if(rank==null||rank<0){
+    row.append(element("b",title+(rank<0?"Unplaced":"—")));
+    return;
+  }
+  const name=element("b",title+(rank+1)+" · "+order[rank][1]);
+  name.title=order[rank][0]+" · segment "+order[rank][2];
+  const slots=element("div",undefined,"slots");
+  for(let i=rank-4;i<=rank+4;i++){
+    if(order[i]?.[2]!==order[rank][2]){slots.append(element("span", "" ,"slot"));continue}
+    const e=element("span",order[i][1],"slot"+(i===rank?" focus":""));
+    e.title=(i+1)+" · "+order[i][1]+" · "+order[i][0];
+    slots.append(e);
+  }
+  row.append(name,slots);
+}
+function point(position,radius){
+  const angle=2*Math.PI*position/axis-Math.PI/2;
+  return [70+radius*Math.cos(angle),70+radius*Math.sin(angle)];
+}
+function ringBase(){
+  if(!axis)return "";
+  const stops=[0,...cut,axis];
+  let paths="";
+  for(let i=1;i<stops.length;i++){
+    const a=stops[i-1],b=stops[i],gap=Math.min(.14*(b-a),axis*.005);
+    paths+="M"+point(a+gap,49)+"A49 49 0 "+(b-a-2*gap>axis/2?1:0)+" 1 "+point(b-gap,49);
+  }
+  return '<path d="'+paths+'" fill="none" stroke="#9db1c1" stroke-width="7"/>';
+}
+const ring=ringBase();
+function locationAt(x,y){
+  track("x",x);track("y",y);
+  let markers="";
+  if(x>=0&&y>=0)markers='<path d="M'+point(x+.5,49)+' Q70 70 '+point(y+.5,49)+'" stroke="'+active+'" fill="none" stroke-width="2"/>';
+  for(const [name,r] of [["X",x],["Y",y]]){
+    if(!(r>=0))continue;
+    const [cx,cy]=point(r+.5,49),[tx,ty]=point(r+.5,name==="X"?63:34);
+    markers+='<circle cx="'+cx+'" cy="'+cy+'" r="5" fill="'+active+'"/>'+
+      '<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" fill="'+active+'">'+name+'</text>';
+  }
+  $("ring").innerHTML=ring+markers;
+}
+function describe(p){
+  put("heading",p&&selected!==p?"Preview":"Selected association");
+  $("prev").disabled=$("next").disabled=items.length<2;
+  $("source").hidden=!p;
+  if(!p){
+    put("pair","No matching associations");
+    for(const id of ["effect","gap","joint","cell","index","provenance"])put(id,"");
+    locationAt();return;
+  }
+  const {a,b,beta,gap,n,test,component,measured}=p;
+  $("pair").replaceChildren(element("div",short(a)),element("div","×","muted"),element("div",short(b)));
+  put("effect","β "+signed(beta));
+  $("effect").style.color=colour[beta<0?0:2];
+  put("gap","Min. gap "+fmt(gap)+" bp");
+  put("joint","Joint N = "+fmt(n));
+  put("index",fmt(p.index+1)+" of "+fmt(items.length));
+  const peers=cells.get(p.key);
+  put("cell",peers?.length>1?"In this cell · "+(p.local+1)+" of "+fmt(peers.length):"");
+  const names=p.aliases.map(([u,v])=>"Predictor\n"+explain(features[u])+"\nResponse\n"+explain(features[v]));
+  put("provenance","\nPredictor\n"+explain(a)+"\n\nResponse\n"+explain(b)+
+    "\n\nComponent  "+component+"\nMeasured samples  "+measured+"\nTest  "+test+
+    (names.length?"\n\nOther labels for this test at these loci\n"+names.join("\n\n"):""));
+  locationAt(p.x,p.y);
+}
+function build(){
+  off=$("placement").value==="off";
+  $("mapped").hidden=off;$("unmapped").hidden=!off;$("save").disabled=off;
+  $("legend").hidden=off;
+  $("back").disabled=$("reset").disabled=!historyStack.length;
+  const layer=Number($("layer").value),q=$("search").value.toLowerCase().trim();
+  const [r0,r1,c0,c1]=bounds;
+  rows=Math.min(m.height,r1-r0);cols=Math.min(m.width,c1-c0);
+  const matches=new Set();
+  if(q)for(const [i,f] of Object.entries(features)){
+    if([f.locus,f.family,f.feature,f.sites].some(s=>s&&s.toLowerCase().includes(q)))matches.add(+i);
+  }
+  const unique=new Map(),tests=new Set();
+  let total=0;
+  for(const [idx,row] of (off?data.off:data.pairs).entries()){
+    const [u,v,beta,gap,n,test,component,k,measured]=row;
+    if((layer!==-1&&k!==layer)||(q&&!matches.has(u)&&!matches.has(v)))continue;
+    const a=features[u],b=features[v],lo=Math.min(a.rank,b.rank),hi=Math.max(a.rank,b.rank);
+    const x=beta<0?lo:hi,y=beta<0?hi:lo;
+    if(!off&&(x<c0||x>=c1||y<r0||y>=r1))continue;
+    total+=off?1:(data.weights?.[idx]??1);
+    tests.add(test);
+    const id=JSON.stringify([test,...[a.locus,b.locus].sort()]);
+    const prior=unique.get(id);
+    if(prior){prior.aliases.push([u,v]);continue}
+    const i=Math.floor((y-r0)*rows/(r1-r0)),j=Math.floor((x-c0)*cols/(c1-c0));
+    unique.set(id,{a,b,beta,gap,n,test,component,measured,id,x,y,i,j,key:i*cols+j,aliases:[]});
+  }
+  items=Array.from(unique.values()).sort((a,b)=>Math.abs(b.beta)-Math.abs(a.beta));
+  cells=new Map();
+  items.forEach((p,index)=>{
+    p.index=index;
+    if(off)return;
+    if(!cells.has(p.key))cells.set(p.key,[]);
+    const group=cells.get(p.key);p.local=group.length;group.push(p);
+  });
+  selected=unique.get(selected?.id)||items[0];preview=null;
+  offset=selected?Math.floor(selected.index/perPage)*perPage:0;
+  const partial=off?data.off.length<m.unplaced:!m.details;
+  put("counts",fmt(total)+" labels · "+fmt(tests.size)+(partial?" visible test IDs":" distinct tests"));
+  put("limits",partial?(off?"First "+fmt(data.off.length)+" unplaced labels embedded. Download the full list below.":
+    "Peak-only view. Counts include all labels behind the visible peaks. Search, zoom and details cover the strongest fit per layer, cell and sign. Increase --detail-limit for every pair."):
+    !axis?"No supported consensus positions. See the unplaced list.":"");
+  put("key",(r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β. ":"Red +β · Blue −β. ")+
+    "Largest |β| per sign in each cell. Dashed lines mark segment breaks. Blank cells have no displayed estimate.");
+  $("families").hidden=partial||!items.length;
+  if($("families").open&&!$("families").hidden)families();
+  describe(selected);
+  if(off)list();else draw();
+}
+function list(){
+  const panel=$("offList");panel.replaceChildren();
+  for(const p of items.slice(offset,offset+perPage)){
+    const button=element("button",short(p.a)+" × "+short(p.b));
+    button.append(element("span","β "+signed(p.beta)+" · "+fmt(p.gap)+" bp · N "+fmt(p.n)));
+    button.setAttribute("aria-pressed",String(selected===p));button.onclick=()=>pin(p);
+    panel.append(button);
+  }
+  $("older").disabled=!offset;$("newer").disabled=offset+perPage>=items.length;
+  put("page",items.length?(offset+1)+"–"+Math.min(items.length,offset+perPage)+" of "+items.length:"0");
+}
+function families(){
+  const counts=new Map();
+  for(const p of items){
+    const [a,b]=[p.a.family,p.b.family].sort(),id=JSON.stringify([a,b]);
+    if(!counts.has(id))counts.set(id,{a,b,tests:new Set(),labels:0});
+    const row=counts.get(id);row.tests.add(p.test);row.labels+=1+p.aliases.length;
+  }
+  const table=element("table");
+  const head=table.insertRow();
+  for(const s of ["Family","Family","Labels","Distinct tests"])head.append(element("th",s));
+  for(const row of Array.from(counts.values()).sort((a,b)=>b.tests.size-a.tests.size)){
+    const tr=table.insertRow();
+    for(const value of [row.a,row.b,fmt(row.labels),fmt(row.tests.size)])tr.insertCell().textContent=value;
+  }
+  $("familyBody").replaceChildren(table);
+}
+$("families").ontoggle=()=>{if($("families").open)families()};
+function draw(){
+  if(off||!plot.clientWidth)return;
+  size=plot.clientWidth;edge=size<420?53:68;side=size-edge-27;
+  const scale=Math.max(2,window.devicePixelRatio||1);
+  plot.width=plot.height=base.width=base.height=Math.round(size*scale);
+  const c=base.getContext("2d");
+  c.scale(base.width/size,base.width/size);
+  c.fillStyle="white";c.fillRect(0,0,size,size);
+  c.fillStyle=colour[1];c.fillRect(edge,edge,side,side);
+  const [r0,r1,c0,c1]=bounds;
+  c.strokeStyle="#ccd7df";c.lineWidth=1;
+  if(r0===c0&&r1===c1){
+    c.beginPath();c.moveTo(edge,edge);c.lineTo(edge+side,edge+side);c.stroke();
+  }
+  function axisMarks(lo,hi,vertical){
+    c.save();
+    c.fillStyle=fallback;c.font="12px system-ui";c.textAlign="center";
+    if(vertical){c.translate(14,edge+side/2);c.rotate(-Math.PI/2);c.fillText("Y · Relative locus order",0,0)}
+    else c.fillText("X · Relative locus order",edge+side/2,17);
+    c.restore();
+    if(!axis)return;
+    c.fillStyle=fallback;c.font=(size<420?"10":"12")+"px system-ui";
+    c.textAlign=vertical?"right":"center";c.textBaseline="middle";
+    const steps=Math.min(hi-lo-1,Math.max(1,Math.floor(side/75)));
+    for(let i=0;i<=steps;i++){
+      const rank=lo+Math.round(i*(hi-lo-1)/(steps||1)),pos=edge+side*(rank-lo+.5)/(hi-lo);
+      c.fillText(fmt(rank+1),vertical?edge-5:pos,vertical?pos:edge-12);
+    }
+    c.strokeStyle="#a6b8c7";c.setLineDash([4,4]);c.beginPath();
+    for(const t of cut){
+      if(t<=lo||t>=hi)continue;
+      const pos=edge+side*(t-lo)/(hi-lo);
+      c.moveTo(vertical?edge:pos,vertical?pos:edge);
+      c.lineTo(vertical?edge+side:pos,vertical?pos:edge+side);
+    }
+    c.stroke();c.setLineDash([]);
+  }
+  axisMarks(r0,r1,true);axisMarks(c0,c1,false);
+  const dx=side/cols,dy=side/rows;
+  for(const group of cells.values()){
+    const p=group[0],other=group.find(t=>(t.beta<0)!==(p.beta<0));
+    const x=edge+p.j*dx,y=edge+p.i*dy;
+    const w=dx>6?dx-.75:dx,h=dy>6?dy-.75:dy;
+    c.fillStyle=paint(p.beta);c.fillRect(x,y,w,h);
+    if(other){
+      c.fillStyle=paint(other.beta);c.beginPath();c.moveTo(x,y);
+      c.lineTo(other.beta<0?x:x+w,other.beta<0?y+h:y);
+      c.lineTo(x+w,y+h);c.fill();
+    }
+  }
+  overlay();
+}
+function overlay(){
+  if(off)return;
+  const c=plot.getContext("2d");c.setTransform(1,0,0,1,0,0);c.drawImage(base,0,0);
+  c.scale(plot.width/size,plot.height/size);
+  const p=preview||selected;
+  if(p){
+    const dx=side/cols,dy=side/rows,x=edge+dx*(p.j+.5),y=edge+dy*(p.i+.5);
+    c.strokeStyle=active;c.setLineDash([3,3]);c.beginPath();
+    c.moveTo(edge,y);c.lineTo(edge+side,y);c.moveTo(x,edge);c.lineTo(x,edge+side);c.stroke();
+    c.setLineDash([]);c.strokeStyle=ink;c.lineWidth=1.8;
+    const w=Math.max(8,dx+3),h=Math.max(8,dy+3);c.strokeRect(x-w/2,y-h/2,w,h);
+  }
+  if(drag){
+    c.fillStyle="rgba(0,117,103,.15)";c.strokeStyle=active;
+    c.fillRect(drag.x,drag.y,drag.u-drag.x,drag.v-drag.y);
+    c.strokeRect(drag.x,drag.y,drag.u-drag.x,drag.v-drag.y);
+  }
+}
+function pin(p){
+  if(!p)return;
+  selected=p;preview=null;describe(p);
+  if(off){offset=Math.floor(p.index/perPage)*perPage;list()}else overlay();
+}
+function coords(e){
+  const b=plot.getBoundingClientRect();
+  return [e.clientX-b.left,e.clientY-b.top];
+}
+function hit(x,y){
+  if(x<edge||y<edge||x>=edge+side||y>=edge+side)return;
+  const row=(y-edge)*rows/side,col=(x-edge)*cols/side;
+  const i=Math.floor(row),j=Math.floor(col);
+  const direct=cells.get(i*cols+j);
+  if(direct)return direct.find(p=>(p.beta<0)===(row-i>col-j))||direct[0];
+  // Snap to the nearest occupied cell when loci are smaller than a pointer.
+  const dx=side/cols,dy=side/rows;
+  let best=7,near;
+  for(let a=Math.max(0,i-Math.ceil(7/dy));a<=Math.min(rows-1,i+Math.ceil(7/dy));a++){
+    for(let b=Math.max(0,j-Math.ceil(7/dx));b<=Math.min(cols-1,j+Math.ceil(7/dx));b++){
+      const group=cells.get(a*cols+b);
+      if(!group)continue;
+      const distance=Math.hypot((a+.5-row)*dy,(b+.5-col)*dx);
+      if(distance<best){best=distance;near=group[0]}
+    }
+  }
+  return near;
+}
+function hover(p){
+  if(p?.key===selected?.key)p=null;
+  if(p===preview)return;
+  preview=p;describe(p||selected);overlay();
+}
+plot.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  const [x,y]=coords(e);
+  if(x<edge||y<edge||x>edge+side||y>edge+side)return;
+  plot.setPointerCapture(e.pointerId);drag={x,y,u:x,v:y};
+};
+plot.onpointermove=e=>{
+  if(!e.isPrimary)return;
+  const [x,y]=coords(e);
+  if(drag){drag.u=x;drag.v=y;overlay()}
+  else if(e.pointerType!=="touch")hover(hit(x,y));
+};
+plot.onpointerleave=()=>{if(!drag)hover(null)};
+plot.onpointercancel=()=>{drag=null;preview=null;describe(selected);overlay()};
+plot.onpointerup=e=>{
+  if(!drag||!e.isPrimary)return;
+  const {x,y}=drag,[u,v]=coords(e);drag=null;
+  if(Math.abs(u-x)>6&&Math.abs(v-y)>6){
+    const range=(a,b,lo,hi)=>{
+      const rank=t=>Math.max(lo,Math.min(hi-1,lo+Math.floor((t-edge)*(hi-lo)/side)));
+      return [rank(Math.min(a,b)),rank(Math.max(a,b))+1];
+    };
+    historyStack.push(bounds);
+    bounds=[...range(y,v,bounds[0],bounds[1]),...range(x,u,bounds[2],bounds[3])];build();
+  }else{
+    const p=hit(u,v);
+    if(!p){overlay();return}
+    const peers=cells.get(p.key);
+    pin(selected?.key===p.key?peers[(selected.local+1)%peers.length]:p);
+  }
+};
+$("back").onclick=()=>{bounds=historyStack.pop()||all;build()};
+$("reset").onclick=()=>{historyStack=[];bounds=all;build()};
+$("older").onclick=()=>{offset=Math.max(0,offset-perPage);list()};
+$("newer").onclick=()=>{offset+=perPage;list()};
+$("prev").onclick=()=>pin(items[(selected.index+items.length-1)%items.length]);
+$("next").onclick=()=>pin(items[(selected.index+1)%items.length]);
+$("layer").onchange=$("placement").onchange=build;
+let timer;
+$("search").oninput=()=>{clearTimeout(timer);timer=setTimeout(build,180)};
+$("save").onclick=()=>{
+  const image=document.createElement("canvas"),c=image.getContext("2d");
+  image.width=base.width;image.height=base.height+160;
+  c.fillStyle="white";c.fillRect(0,0,image.width,image.height);
+  c.drawImage(base,0,65);
+  c.fillStyle=ink;c.font="bold 26px Arial";c.fillText("KOVAR · "+$("layer").selectedOptions[0].text,20,40);
+  c.font="20px Arial";const y=base.height+90;
+  c.fillText("Largest |β| per sign · minimum gap > "+fmt(m.distal_bp)+" bp",20,y);
+  const bar=c.createLinearGradient(72,0,272,0);
+  colour.forEach((rgb,i)=>bar.addColorStop(i/2,rgb));
+  c.fillStyle=bar;c.fillRect(72,y+25,200,14);
+  c.fillStyle=ink;c.fillText("≤−4",20,y+40);c.fillText("≥+4",285,y+40);
+  const link=element("a");link.download="kovar-map.png";link.href=image.toDataURL();link.click();
+};
+build();
+new ResizeObserver(()=>{if(size!==plot.clientWidth)draw()}).observe(plot);
+</script>
+</html>

@@ -33,4 +33,4 @@ packages = ["ko_variation"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-ko_variation = ["templates/association_matrix.html"]
+ko_variation = ["templates/association_matrix.html", "templates/profile_matrix.html"]
