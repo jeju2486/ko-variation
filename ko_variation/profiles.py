@@ -1,9 +1,10 @@
-"""Locus-specific SNPs and observed complete profiles from DBG cleaner 0.2."""
+"""Locus-specific SNPs and observed complete profiles from DBG cleaner."""
 from collections import defaultdict
 import csv
 import hashlib
+import json
 
-from .cleaner import matrix, retained
+from .cleaner import FILES as GRAPH_FILES, matrix, retained
 from .dataset import digest, read_json
 
 
@@ -11,15 +12,69 @@ FILES = ("settings.json", "patterns.tsv", "pattern_masks.tsv",
          "pattern_sources.tsv", "variants.tsv")
 
 
-def fingerprints(folder):
-    return {name: digest(folder/name) for name in FILES}
+def receipt_inputs(run, species=None):
+    """Read the graph and analysis hashes from a completed 0.4 runner export."""
+    path = run/".dbg-cleaner.json"
+    if not path.is_file():
+        return None
+    receipt = read_json(path)
+    if receipt.get("format") != 1 or (species and receipt.get("species") != species):
+        raise ValueError(f"Unexpected DBG cleaner receipt format or dataset in {path}")
+    stages = receipt["stages"]
+    for stage in ("graph", "alignments", "analysis", "summary"):
+        if not stages.get(stage, {}).get("key"):
+            raise ValueError(f"Incomplete DBG cleaner stage {stage} in {run}")
+    if digest(run/"graph"/"summary.json") != stages["summary"]["files"]["graph/summary.json"]:
+        raise ValueError(f"DBG cleaner summary disagrees with {path}")
+    inputs = {name: stages["graph"]["files"]["graph/"+name] for name in GRAPH_FILES}
+    inputs["analysis"] = {name: stages["analysis"]["files"]["analysis/"+name] for name in FILES}
+    return inputs
+
+
+def input_hashes(graph):
+    """Keep revision 2 identities independent of paths, previews and build timings."""
+    expected = receipt_inputs(graph.parent)
+    actual = {name: digest(graph/name) for name in GRAPH_FILES}
+    actual["analysis"] = {name: digest(graph.parent/"analysis"/name) for name in FILES}
+    if expected is not None and expected != actual:
+        raise ValueError(f"Graph or SNP inputs disagree with the DBG cleaner receipt in {graph.parent}")
+    return actual
+
+
+def select_run(base, override=None):
+    """Prefer the stable dataset directory. Only search older runs when it is absent."""
+    if override is not None:
+        graphs = [override if (override/"graph.json").is_file() else override/"graph"]
+    elif any((base/name).exists() for name in (".dbg-cleaner.json", ".dbg-cleaner.lock", "graph", "analysis")):
+        graphs = [base/"graph"]
+    else:
+        files = sorted(base.glob("*/graph/summary.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        graphs = [p.parent for p in files]
+
+    for graph in graphs:
+        run = graph.parent
+        if not all((graph/name).is_file() for name in (*GRAPH_FILES, "summary.json")):
+            continue
+        if not all((run/"analysis"/name).is_file() for name in FILES):
+            continue
+        summary = read_json(graph/"summary.json")
+        if summary["unitigs"] or summary["markers"]:
+            continue
+        inputs = receipt_inputs(run, base.name)
+        tag = run.resolve().name
+        # Rebuilds reuse the same path. Keep historical timestamped names intact.
+        if inputs is not None or run.resolve() == base.resolve():
+            data = json.dumps(inputs or input_hashes(graph), sort_keys=True)
+            tag += "-" + hashlib.sha256(data.encode()).hexdigest()[:16]
+        return tag, graph.resolve()
+    raise ValueError(f"No completed unitig-free graph and analysis in {override or base}. Check DBG_RUN.")
 
 
 def select(graph, mode):
     folder = graph.parent/"analysis"
     if mode == "alleles":
         return None
-    if mode is None and not folder.exists():
+    if mode is None and not folder.exists() and not (graph.parent/".dbg-cleaner.json").exists():
         summary = graph/"summary.json"
         if not summary.exists() or "analysis" not in read_json(summary):
             return None

@@ -7,7 +7,9 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- [Option C](docs/conditional.md) targets DBG cleaner 0.2.1 runs. Use
+- [Option C](docs/conditional.md) targets DBG cleaner 0.4.0 runs. Prefer
+  the stable species directory and check the stage receipt when present.
+  Preserve legacy timestamped run names. Use
   carriage, retained SNP patterns and observed complete profiles with
   separate revision 2 conditional checkpoints. The compact runner requires
   an analysis directory. Graph-only runs retain revision 1. Option C

@@ -252,13 +252,13 @@ def main(argv=None):
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
         inputs = read_json(args.results/"conditional_identity.json")["dataset"]
-        products = FILES if "analysis" in inputs else FILES + MARKER_FILES
-        current = {name: digest(graph/name) for name in products
-                   if (graph/name).is_file()}
         if "analysis" in inputs:
-            from .profiles import fingerprints
-            current["analysis"] = fingerprints(graph.parent/"analysis")
+            from .profiles import input_hashes
+            current = input_hashes(graph)
             csv.field_size_limit(max(csv.field_size_limit(), 64 << 20))
+        else:
+            current = {name: digest(graph/name) for name in FILES + MARKER_FILES
+                       if (graph/name).is_file()}
         if (current != inputs or current.get("graph.json") != summary["dataset"] or
                 digest(features) != summary["features_digest"] or
                 digest(args.results/"conditional.tsv.gz") != summary["associations_digest"]):

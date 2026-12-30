@@ -211,8 +211,7 @@ def run(args):
     if analysis is None:
         inputs = cleaner.inputs(args.input, graph)
     else:
-        inputs = {name: digest(args.input/name) for name in cleaner.FILES}
-        inputs["analysis"] = profiles.fingerprints(analysis.folder)
+        inputs = profiles.input_hashes(args.input)
     samples, groups, spans = cleaner.load(args.input, args.min_maf, graph, analysis=analysis)
     families = {key: info["family"] for key, info in graph["loci"].items()}
     markers = len(graph.get("markers", {}))

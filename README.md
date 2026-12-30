@@ -7,7 +7,7 @@ causality or biological epistasis.
 ## DBG cleaner workflow
 
 For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
-and a matching rooted tree. With DBG cleaner 0.2.1, KOVAR tests locus
+and a matching rooted tree. With DBG cleaner 0.4.0, KOVAR tests locus
 carriage, SNP patterns and filtered allele profiles (Option C).
 It requires no Tool 1 reconstruction, unitig catalogue, Cuttlefish,
 `gfa1_parser` or optional Python extras. Install DBG cleaner separately to

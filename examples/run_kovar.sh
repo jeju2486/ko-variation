@@ -13,28 +13,18 @@ bp=${DISTAL_BP:-10000}
 export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
-run=$("$py" - "$root/dbg_cleaner_output/$species" "${DBG_RUN:-}" <<'PY'
-import json, sys
+selection=$("$py" - "$root/dbg_cleaner_output/$species" "${DBG_RUN:-}" <<'PY'
+import sys
 from pathlib import Path
-from ko_variation.profiles import FILES
-base, override = map(Path, sys.argv[1:])
-if sys.argv[2]:
-    graphs = [override if (override/"graph.json").is_file() else override/"graph"]
-else:
-    files = sorted(base.glob("*/graph/summary.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
-    graphs = [p.parent for p in files]
-for graph in graphs:
-    if not all((graph.parent/"analysis"/name).is_file() for name in FILES):
-        continue
-    summary = json.loads((graph/"summary.json").read_text(encoding="utf8"))
-    if summary["unitigs"] == summary["markers"] == 0:
-        print(graph.resolve())
-        break
-else:
-    sys.exit("No completed unitig-free DBG cleaner run with SNP analysis. Set DBG_RUN.")
+from ko_variation.profiles import select_run
+try:
+    print(*select_run(Path(sys.argv[1]), Path(sys.argv[2]) if sys.argv[2] else None), sep="\t")
+except (OSError, ValueError, KeyError) as error:
+    sys.exit(f"DBG cleaner input error: {error}")
 PY
 )
-tag="profiles-$(basename "$(dirname "$run")")-${bp}bp"
+IFS=$'\t' read -r dataset run <<< "$selection"
+tag="profiles-$dataset-${bp}bp"
 results=${RESULTS:-$out/conditional-$tag}
 mkdir -p "$out"
 {

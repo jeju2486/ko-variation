@@ -1,6 +1,6 @@
 # Calculation and visualisation with DBG cleaner
 
-Option C targets DBG cleaner 0.2.1 (c51c09f) with the default unitig-free
+Option C targets DBG cleaner 0.4.0 (2d05da8) with the default unitig-free
 runner. Panaroo membership, annotations and assemblies supply the graph.
 You can skip Tool 1, Cuttlefish and `gfa1_parser`. The base KOVAR installation
 (`python -m pip install -e .`) suffices for both commands.
@@ -11,7 +11,7 @@ biologically appropriate root. Tool 2 uses the supplied root as written.
 
 If you have an existing run, start at `kovar-calculate` and substitute its
 path for `cleaner-output`. Otherwise, from the dataset parent directory with
-[DBG cleaner installed](https://github.com/jeju2486/DBG_cleaner/tree/c51c09f),
+[DBG cleaner installed](https://github.com/jeju2486/DBG_cleaner/tree/2d05da8),
 run the following with your dataset name.
 
 ```sh
@@ -28,8 +28,19 @@ child identify the same dataset. The compact runner combines both commands.
 DBG_RUN=cleaner-output TREE=rooted.nwk bash examples/run_kovar.sh mydataset
 ```
 
-Without `DBG_RUN`, the runner selects the most recently completed unitig-free
-run under `$ROOT/dbg_cleaner_output/mydataset` with the required analysis files.
+Without `DBG_RUN`, the runner uses `$ROOT/dbg_cleaner_output/mydataset/`
+directly. If this stable run is incomplete or includes unitigs, the runner
+stops. Only when the stable layout is absent does it search older timestamped
+directories for the latest completed unitig-free run. Set `DBG_RUN` to pin
+a particular run or its `graph/` child.
+
+Keep the cleaner receipt `.dbg-cleaner.json` when copying a run. If present,
+KOVAR checks completed stages and compares the graph and analysis files it
+uses against the recorded checksums. Stable runs include a short input
+hash in the default result directory name. Changed data or filter settings
+therefore start separate results. Historical timestamped runs keep their
+existing names. Reuse still requires the same tree and calculation settings.
+
 `ROOT` defaults to the current directory. Set `OUT`, `RESULTS`, `THREADS`,
 `DISTAL_BP` or `KOVAR_PYTHON` to override the defaults. The runner resumes
 matching profile results and creates a fresh view directory.
