@@ -1,6 +1,8 @@
 # Interpreting KOVAR results
 
-Tool 2 reports one row per significant locus pair. A small score-test
+For [DBG cleaner results](conditional.md), Tool 1 reports conditional feature
+labels with test IDs. The legacy unitig calculation described here reports
+one row per significant locus pair. A small score-test
 P-value indicates evidence against zero association under the fitted null.
 The fitted beta describes effect size. Its sign and magnitude do not
 establish causality or epistasis. The deterministic predictor and response

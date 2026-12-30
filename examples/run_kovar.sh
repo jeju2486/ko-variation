@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Fresh by default. --re-run resumes. --view-only reads completed results.
+# Fresh by default. --progress reads the running checkpoint without taking the run lock.
 set -euo pipefail
 species=
 mode=--fresh
 for arg in "$@"; do
     if [[ $arg == --re-run && $mode == --fresh ]]; then mode=--resume
     elif [[ $arg == --view-only && $mode == --fresh ]]; then mode=--view-only
+    elif [[ $arg == --progress && $mode == --fresh ]]; then mode=--progress
     elif [[ ! $species && $arg =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then species=$arg
-    else echo "Usage: $0 [dataset] [--re-run | --view-only]" >&2; exit 2; fi
+    else echo "Usage: $0 [dataset] [--re-run | --view-only | --progress]" >&2; exit 2; fi
 done
 species=${species:-saureus}
 root=${ROOT:-$PWD}
@@ -18,6 +19,16 @@ bp=${DISTAL_BP:-10000}
 export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
+if [[ $mode == --progress ]]; then
+    results=${RESULTS:-$out/results}
+    if [[ ! ${RESULTS:-} && ! -e $results ]]; then
+        shopt -s nullglob
+        legacy=("$out"/conditional-profiles-*-"$bp"bp/conditional.sqlite)
+        [[ ${#legacy[@]} == 1 ]] || { echo "Set RESULTS to the active calculation directory." >&2; exit 1; }
+        results=${legacy[0]%/*}
+    fi
+    exec "$py" -m benchmarks.conditional_progress "$results"
+fi
 mkdir -p "$out"
 exec 9>>"$out/.kovar.lock"
 flock -n 9 || { echo "KOVAR output busy: $out" >&2; exit 1; }

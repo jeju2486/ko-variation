@@ -1,6 +1,8 @@
 # Bounded discovery and neighbour estimates
 
-These optional paths run in the three [existing tools](three_tools.md). Start
+This page uses the legacy [three-tool numbering](three_tools.md).
+For current Tool 1 calculations, see [DBG cleaner runs](conditional.md).
+These optional paths apply to unitig inputs. Start
 with a small representative panel and keep separate output directories for the
 reference and accelerated calculations. Old completed datasets remain readable.
 Existing Tool 1 datasets remain usable. Start Tool 2 in a new output directory

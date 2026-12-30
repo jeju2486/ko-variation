@@ -2,12 +2,14 @@
 
 Option C targets DBG cleaner 0.4.0 (2d05da8) with the default unitig-free
 runner. Panaroo membership, annotations and assemblies supply the graph.
-You can skip Tool 1, Cuttlefish and `gfa1_parser`. The base KOVAR installation
+DBG cleaner supplies the inputs. **Tool 1** (`kovar-calculate`) calculates
+associations and **Tool 2** (`kovar-visualise`) draws the results.
+You can skip unitig reconstruction, Cuttlefish and `gfa1_parser`. The base KOVAR installation
 (`python -m pip install -e .`) suffices for both commands.
 
 Use a fresh output directory, the unmodified cleaner directory and a rooted
 Newick tree with branch lengths and exactly the graph sample names. Supply a
-biologically appropriate root. Tool 2 uses the supplied root as written.
+biologically appropriate root. Tool 1 uses the supplied root as written.
 
 If you have an existing run, start at `kovar-calculate` and substitute its
 path for `cleaner-output`. Otherwise, from the dataset parent directory with
@@ -79,7 +81,7 @@ For direct commands, `kovar-calculate` still requires an empty directory,
 `kovar-visualise --refresh` replaces a recognised profile view.
 For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
-An input containing a Tool 1 manifest follows the existing legacy workflow.
+An input containing a reconstruction manifest follows the existing legacy workflow.
 Otherwise `graph.json` selects this experimental branch. Both conditional modes
 use dense PQL null and effect fits. The legacy neighbour, tree, hierarchy,
 masked-call, memory-budget and manual test-count options are unavailable here.
@@ -180,9 +182,44 @@ revision, inputs, tree, analysis settings and numerical library versions.
 Thread count may change. The elapsed time in `conditional_summary.json` covers
 the latest invocation.
 
+## Reading progress
+
+Run this from the development checkout while Tool 1 is running. Use the
+same output settings as the running job, or set `RESULTS` explicitly.
+
+```sh
+bash examples/run_kovar.sh mydataset --progress
+# Alternatively, read a specific checkpoint without the runner
+python -m benchmarks.conditional_progress /path/to/results
+```
+
+The report opens `conditional.sqlite` read-only. It includes all committed
+responses and shows the highest 1,000 indices separately for larger runs.
+Workers can finish out of order. In-flight work is absent. The counters
+measure operations and cannot attribute elapsed time to a particular stage.
+
+- `candidate_visits` sums the response indices. Response i visits i earlier
+  predictors before eligibility checks. Later responses therefore cover
+  more candidates. `eligible_labels` includes label expansion.
+- `null_fits` counts fits across eligible joint sample subsets. A response
+  with no eligible pairs needs zero fits. A response with many distinct
+  intersections can need many fits. The score bound runs after this work.
+- `rejected_by_bound` and `exact_scores` count predictor designs.
+  `distal` counts labels. `effect_fits` counts actual signed refit attempts.
+  Different labels can share a fit.
+
+The original 0.9.6 bounded scan (`d47c1f3`) counted visited pairs. It grouped
+predictors by joint mask too, and used process workers and packed blocks.
+It ran distance checks and effects after scanning. The later 0.9.6 path
+(`196b2f1`) added global pruning and predictor hierarchies. Current DBG
+cleaner production instead uses thread workers, a per-predictor eligibility
+loop, grouped dense fits and a variance bound. Each completed response
+includes distance checks and any distal refits. Comparing progress lines
+alone cannot establish a speed change.
+
 ## Offline matrix
 
-To update **only Tool 3** on a completed Option C run, use the same cleaner
+To update **only Tool 2** on a completed Option C run, use the same cleaner
 input and calculation directory. The viewer checks the original digests.
 Keep that cleaner run intact while developing a new graph.
 
@@ -192,11 +229,11 @@ python -m ko_variation.visualise --input cleaner-output \
 ```
 
 The compact equivalent is `bash examples/run_kovar.sh mydataset --view-only`.
-It skips tree preparation and Tool 2, and leaves the calculation log alone.
+It skips tree preparation and Tool 1, and leaves the calculation log alone.
 Set `DBG_RUN`, `OUT` and `RESULTS` as needed to select the original files.
 To use a specific reference, pass `--reference SAMPLE_ID` to the Python
 command or set `REFERENCE=SAMPLE_ID` for the Bash runner. The ID must
-match a sample in the original graph. Without an override, Tool 3 selects
+match a sample in the original graph. Without an override, Tool 2 selects
 the sample with the most single-copy loci, breaking ties by fewer contigs
 and then sample ID. Record the reference when comparing runs.
 
@@ -228,7 +265,7 @@ not establish physical adjacency, and the ring does not imply circularity.
 
 - A unique reference occurrence supplies the midpoint of its CDS for
   carriage and all within-locus features.
-- For a locus absent from the reference, Tool 3 uses the midpoint between
+- For a locus absent from the reference, Tool 2 uses the midpoint between
   the two anchor centres only if DBG cleaner recorded one oriented junction
   for the locus and one matching reference traversal on the same contig.
   The junction must have support from at least two isolates and a strict

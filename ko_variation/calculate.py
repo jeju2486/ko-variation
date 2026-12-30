@@ -1,4 +1,7 @@
-"""Phylogeny-adjusted tests on a DBG cleaner run, graph directory or legacy Tool 1 dataset."""
+"""KOVAR Tool 1: phylogeny-adjusted association tests on DBG cleaner input.
+
+Also accepts a legacy reconstructed unitig dataset.
+"""
 from __future__ import annotations
 
 import argparse
@@ -364,7 +367,7 @@ def main(argv=None):
                         "search and neighbour effects. DBG cleaner inputs always use dense effects. "
                         "Both use dense nulls.")
     p.add_argument("--search", choices=("exhaustive", "bounded", "hierarchy"),
-                   help="Bounded uses hierarchical score bounds with full coverage. "
+                   help="Bounded uses conservative score bounds with full coverage. "
                         "Hierarchy uses representative screening and can miss associations.")
     p.add_argument("--coarse-screen", choices=("pc", "none"),
                    help="Hierarchy only. Rank coarse pairs with up to 40 tree PCs (default pc), "
@@ -402,6 +405,7 @@ def main(argv=None):
     if cleaner:
         from .conditional import run as run_conditional
         args.input = cleaner
+        print("[Tool 1] Conditional association calculation", flush=True)
         return run_conditional(args)
     if hasattr(args, "features"):
         p.error("--features requires a DBG cleaner input")

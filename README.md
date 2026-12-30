@@ -9,9 +9,14 @@ causality or biological epistasis.
 For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
 and a matching rooted tree. With DBG cleaner 0.4.0, KOVAR tests locus
 carriage, SNP patterns and filtered allele profiles (Option C).
-It requires no Tool 1 reconstruction, unitig catalogue, Cuttlefish,
+It requires no KOVAR reconstruction, unitig catalogue, Cuttlefish,
 `gfa1_parser` or optional Python extras. Install DBG cleaner separately to
 build the graph. Existing marker-enabled graphs remain supported.
+
+| Current workflow | Command | Output |
+|---|---|---|
+| Tool 1 · Calculation | `kovar-calculate` | Conditional association results and checkpoints |
+| Tool 2 · Visualisation | `kovar-visualise` | Interactive map and paper figure |
 
 ```sh
 python -m pip install -e .
@@ -22,19 +27,20 @@ kovar-visualise --input cleaner-run --results results --out view
 Use either the run directory or its `graph/` child. Open `view/matrix.html`
 for the interactive reference map and `view/paper.svg` for the six-panel
 vector figure. Both use Mb and mark inferred positions. Choose a sample
-with `--reference SAMPLE_ID` or let Tool 3 select one automatically.
+with `--reference SAMPLE_ID` or let Tool 2 select one automatically.
 To [refresh only the figures](docs/conditional.md#offline-matrix) from
 completed Option C results, run just the last command with `--refresh`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
 run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.
-Use `--view-only` to update the figures without running Tool 2.
+Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading-progress)
+during a run. Use `--view-only` to update the figures without running Tool 1.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 
 ## Legacy unitig workflow
 
-The experimental [three-tool workflow](docs/three_tools.md) separates
+The legacy [three-tool workflow](docs/three_tools.md) retains its original numbering and separates
 Panaroo-based locus reconstruction, statistical analysis and offline display.
 Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
 
@@ -44,8 +50,8 @@ Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
 | `kovar-calculate` | Reconstructed dataset and tree | Distal associations, physical evidence and signed effects |
 | `kovar-visualise` | Reconstructed dataset and calculation results | Interactive matrix and regional views |
 
-Tool 2 records [timing, Hamming distances and effect reuse](docs/accelerated_loci.md#reading-the-profile)
-in `calculation_summary.json`. Keep the Tool 1 dataset and use a new Tool 2
+Legacy calculation records [timing, Hamming distances and effect reuse](docs/accelerated_loci.md#reading-the-profile)
+in `calculation_summary.json`. Keep the reconstructed dataset and use a new calculation
 output directory when upgrading from 0.9.6.
 
 For [optional PC40 screening](docs/three_tools.md#optional-pc40-screening),

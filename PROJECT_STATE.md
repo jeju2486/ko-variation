@@ -7,18 +7,22 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- Option C Tool 3 uses one reference assembly in Mb for the linked map
+- After DBG cleaner, Tool 1 calculates associations and Tool 2 visualises
+  them. The legacy unitig workflow retains its historical numbering.
+  The runner's read-only `--progress` reports committed conditional work
+  including null fits per response. No matched 0.9.6 timing is available.
+- Option C Tool 2 uses one reference assembly in Mb for the linked map
   and six-panel SVG. Mark inferred anchor interval midpoints separately.
   Unplaced pairs remain accessible. Set `REFERENCE` or use the automatic
   choice by single-copy locus coverage. The runner's `--view-only` mode
-  updates completed views without Tool 2 or a tree. Tool 2 and checkpoint
-  identity are unchanged. Production rendering remains unevaluated.
+  updates completed views without Tool 1 or a tree. Statistical settings
+  and checkpoint compatibility are unchanged. Production rendering remains unevaluated.
 - The Option C Bash runner starts fresh by default with stable `results/`,
   `view/` and `calculation.log` outputs. Use `--re-run` to reuse compatible
   exports or resume incomplete work. Checkpoint identities retain input hashes.
 - The compact DBG cleaner runner can midpoint-root a matching raw IQ-TREE
   file with Biopython when no prepared tree exists. Use `TREE` to supply a
-  reviewed root or `RAW_TREE` to select the raw input. No Tool 1 step is needed.
+  reviewed root or `RAW_TREE` to select the raw input. No reconstruction is needed.
 - [Option C](docs/conditional.md) targets DBG cleaner 0.4.0 runs. Prefer
   the stable species directory and check the stage receipt when present.
   Preserve legacy timestamped run names. Use
@@ -27,12 +31,14 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   an analysis directory. Graph-only runs retain revision 1. Option C
   performance, recovery and calibration have not been evaluated.
 - Historical DBG cleaner 0.1.2 results used carriage and full coding
-  alleles. Tool 1 remains available for legacy datasets. Optional markers
+  alleles. Reconstruction remains available for legacy datasets. Optional markers
   recovered a shared signal lost after splitting exact alleles in a
   [matched synthetic comparison](benchmarks/README.md#optional-markers).
-  The [original pilot](benchmarks/README.md#conditional-tool-2-pilot) recovered all
+  The [original pilot](benchmarks/README.md#conditional-tool-1-pilot) recovered all
   four planted components. Two of 20 null panels had discoveries in both
   modes. Larger structured calibration and real-cohort scaling remain open.
+
+### Historical unitig workflow, using the original three-tool numbering
 
 - Complete dense bounded search now tightens variance bounds at ranks 8,
   32 and 128 before wide direct scoring. Only fully negative batches skip

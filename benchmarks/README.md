@@ -1,10 +1,14 @@
 # Manuscript reproducibility and development
 
+For a running DBG cleaner calculation, use the read-only
+[Tool 1 progress report](../docs/conditional.md#reading-progress).
+Historical unitig benchmarks below retain the three-tool numbering.
+
 ## Optional markers
 
 Run `python -m benchmarks.conditional_markers` for a paired comparison with
 320 synthetic samples, seed 42 and three alternating single-worker runs per
-configuration. The times below cover Tool 2 only on a Windows workstation.
+configuration. The times below cover calculation only on a Windows workstation.
 
 | Allele representation | Markers | Bonferroni family | Null fits | Median seconds | Planted locus pairs recovered |
 |---|---|---:|---:|---:|---:|
@@ -22,7 +26,7 @@ excludes graph construction. Shared significant non-marker rows agreed in
 both comparisons. The two feature sets have different multiple-testing
 thresholds and need not give identical results in general.
 
-## Conditional Tool 2 pilot
+## Conditional Tool 1 pilot
 
 Run `python -m benchmarks.conditional --null-panels 20` with psutil installed.
 The temporary synthetic tables exercise the calculation contract directly.

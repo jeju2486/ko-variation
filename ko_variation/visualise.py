@@ -1,4 +1,4 @@
-"""Render a bounded, offline signed association matrix from saved results."""
+"""KOVAR Tool 2: visualise signed associations from saved results offline."""
 import argparse
 import csv
 import gzip
@@ -314,6 +314,7 @@ def main(argv=None):
                 digest(args.results/"conditional.tsv.gz") != summary["associations_digest"]):
             raise ValueError("Conditional graph or result files do not match the calculation")
         # Keep a blank canvas for a graph with no variable features.
+        print("[Tool 2] Association visualisation", flush=True)
         if args.refresh:
             refresh_profiles(args, summary, list(records(features)))
         else:
