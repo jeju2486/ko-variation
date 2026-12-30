@@ -7,6 +7,9 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- The compact DBG cleaner runner can midpoint-root a matching raw IQ-TREE
+  file with Biopython when no prepared tree exists. Use `TREE` to supply a
+  reviewed root or `RAW_TREE` to select the raw input. No Tool 1 step is needed.
 - [Option C](docs/conditional.md) targets DBG cleaner 0.4.0 runs. Prefer
   the stable species directory and check the stage receipt when present.
   Preserve legacy timestamped run names. Use

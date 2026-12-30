@@ -28,6 +28,20 @@ child identify the same dataset. The compact runner combines both commands.
 DBG_RUN=cleaner-output TREE=rooted.nwk bash examples/run_kovar.sh mydataset
 ```
 
+The Bash runner accepts a rooted Newick tree via `TREE`. With no tree
+override it reuses `$OUT/prepared_inputs/<species>_core.rooted.treefile`
+when present. Otherwise it looks for `<species>_core.treefile` under
+`$ROOT/iqtree_<species>_output/<species>/`, then directly under
+`$ROOT/iqtree_<species>_output/`. Set `RAW_TREE` to select a different
+IQ-TREE file, even if the old prepared tree exists. Explicit `TREE` takes
+priority. A missing explicit path is an error.
+
+For raw input only, the runner uses Biopython (`python -m pip install biopython`)
+to midpoint-root the tree and caches the result by source file hash in
+`$OUT/prepared_inputs/`. It requires matching sample IDs and keeps every tip.
+Check that midpoint rooting suits the analysis. Supply a reviewed root with
+`TREE` when available. A changed tree requires a fresh `RESULTS` directory.
+
 Without `DBG_RUN`, the runner uses `$ROOT/dbg_cleaner_output/mydataset/`
 directly. If this stable run is incomplete or includes unitigs, the runner
 stops. Only when the stable layout is absent does it search older timestamped
