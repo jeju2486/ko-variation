@@ -1,4 +1,4 @@
-"""Locus-specific SNPs and observed complete profiles from DBG cleaner."""
+"""Build observed allele profiles from retained DBG cleaner SNP calls."""
 from collections import defaultdict
 import csv
 import hashlib
@@ -32,7 +32,7 @@ def receipt_inputs(run, species=None):
 
 
 def input_hashes(graph):
-    """Keep revision 2 identities independent of paths, previews and build timings."""
+    """Keep profile identities independent of paths, previews and build timings."""
     expected = receipt_inputs(graph.parent)
     actual = {name: digest(graph/name) for name in GRAPH_FILES}
     actual["analysis"] = {name: digest(graph.parent/"analysis"/name) for name in FILES}
@@ -80,7 +80,7 @@ def select(graph, mode):
             return None
     if not (folder/"settings.json").is_file():
         raise ValueError(f"Missing completed DBG cleaner analysis in {folder}")
-    return Analysis(folder)
+    return Analysis(folder, include_snps=mode == "profiles-with-snps")
 
 
 def records(path):
@@ -95,8 +95,9 @@ def describe(sites):
 
 
 class Analysis:
-    def __init__(self, folder):
+    def __init__(self, folder, *, include_snps=False):
         self.folder = folder
+        self.include_snps = include_snps
         self.settings = read_json(folder/"settings.json")
         self.sources = {}
 
@@ -153,7 +154,8 @@ class Analysis:
                 raise ValueError(f"{pid}: source alleles disagree with positive calls")
             if not columns[pid]:
                 by_locus[locus].append(pid)
-                sources[pid] = row["positive_alleles"]
+                if self.include_snps:
+                    sources[pid] = row["positive_alleles"]
             columns[pid].append((col, yes, no))
         if sites:
             raise ValueError("Missing pattern sources for retained sites")
@@ -166,9 +168,10 @@ class Analysis:
             complete = callable_a[locus]
             for pid in pids:
                 complete &= masks[pid]
-                add(locus, "snp", pid, calls[pid], masks[pid])
-                bases = describe((c, y) for c, y, _ in columns[pid])
-                self.sources[pid] = bases, sources[pid]
+                if self.include_snps:
+                    add(locus, "snp", pid, calls[pid], masks[pid])
+                    bases = describe((c, y) for c, y, _ in columns[pid])
+                    self.sources[pid] = bases, sources[pid]
 
             # Callable copies of an exact allele share an aligned row.
             # Use one representative bit per allele to avoid dense sample strings.

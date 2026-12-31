@@ -18,6 +18,7 @@ KIND_PAIRS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
 LAYERS = ("Gene × gene", "SNP × SNP", "Profile × profile",
           "Gene × SNP", "Gene × profile", "SNP × profile")
 PANELS = ("Gene × gene", "Gene × variant", "Variant × variant")
+PROFILE_PANELS = ("Gene × gene", "Gene × profile", "Profile × profile")
 PALETTE = ("#135699", "#ffffff", "#bc261f")
 
 
@@ -34,8 +35,11 @@ class Pair(NamedTuple):
 
 
 class ProfileMap:
-    def __init__(self, args, features, dataset):
+    def __init__(self, args, features, dataset, include_snps):
         self.out, self.limit, self.features = args.out, args.detail_limit, features
+        self.include_snps = include_snps
+        if not include_snps and any(f["kind"] not in ("carriage", "profile") for f in features):
+            raise ValueError("Expected only carriage and allele profiles in this feature table")
         mapping, self.preview_sha = reference_map(
             graph_folder(args.input), args.reference, args.reference_preview, dataset)
         self.reference, self.contigs, self.families, self.positions, self.ambiguous = mapping
@@ -63,7 +67,7 @@ class ProfileMap:
     def pair(self, item, beta):
         u, v = item["predictor_locus"], item["response_locus"]
         a, b = sorted(KINDS.index(self.features[i]["kind"]) for i in (u, v))
-        layer = KIND_PAIRS.index((a, b))
+        layer = KIND_PAIRS.index((a, b)) if self.include_snps else int(a != 0) + int(b != 0)
         return Pair(u, v, beta, int(item["min_gap_bp"]), item["observations"],
                     item["test_id"], item["component"], layer, int(item["measured"]))
 
@@ -137,9 +141,12 @@ class ProfileMap:
                     length_bp=self.length, coordinate_unit="bp", placed_loci=len(order),
                     inferred_loci=sum(p.inferred for p in self.positions.values()),
                     unplaced_loci=len(self.families)-len(order), unplaced=self.unplaced,
-                    failed_unplaced=self.failed_off_axis, details=full, layers=LAYERS,
+                    failed_unplaced=self.failed_off_axis, details=full, include_snps=self.include_snps,
+                    layers=LAYERS if self.include_snps else PROFILE_PANELS,
                     scale=4, palette=PALETTE, segments=cuts,
-                    paper_files=["paper.svg", "paper_layers.svg", "paper_caption.txt"])
+                    paper_files=["paper.svg", "paper_caption.txt"])
+        if self.include_snps:
+            meta["paper_files"].append("paper_layers.svg")
         data = dict(meta=meta, order=order, features=features, pairs=pairs,
                     weights=None if full else list(self.counts.values()), off=self.off_axis)
         template = files("ko_variation").joinpath("templates/profile_matrix.html").read_text(encoding="utf8")
@@ -149,6 +156,10 @@ class ProfileMap:
             for part in json.JSONEncoder(separators=(",", ":"), allow_nan=False).iterencode(data):
                 stream.write(part.replace("<", r"\u003c"))
             stream.write(after)
+        if not self.include_snps:
+            paper(self.out/"paper.svg", meta, self.peaks, features, order, PROFILE_PANELS)
+            caption(self.out/"paper_caption.txt", meta, self.peaks)
+            return
         # A max over per-layer peaks is also the max over all their original labels.
         merged = {}
         for (layer, i, j, negative), pair in self.peaks.items():
@@ -184,12 +195,21 @@ def caption(path, meta, peaks):
     if meta.get("threshold") is not None and meta.get("bonferroni_tests"):
         threshold = (f' The Bonferroni threshold was {meta["threshold"]:.6g} across '
                      f'{meta["bonferroni_tests"]:,} cross-locus label pairs.')
+    if meta["include_snps"]:
+        comparisons = (
+            'A compares gene carriage, B compares carriage with within-gene variants, and C compares '
+            'variants at different loci. Variants include SNP patterns and allele profiles defined '
+            'by retained sites. Variant comparisons use isolates callable at the relevant loci. '
+            'The supplementary panels separate the six feature combinations.')
+    else:
+        comparisons = (
+            'A compares gene carriage at two loci, B compares carriage with an allele profile, '
+            'and C compares allele profiles at different loci. Each profile represents an observed '
+            'combination of retained SNP states. Profile comparisons require complete calls at '
+            'each profiled locus. Individual SNPs were excluded from association testing.')
     path.write_text(
         f'Distal associations mapped to {meta["reference"]} ({meta["length_bp"]:,} bp). '
-        'A compares gene carriage, B compares carriage with within-gene variants, and C compares '
-        'variants at different loci. Variants include SNP patterns and allele profiles defined '
-        'by retained sites. Variant comparisons use isolates callable at the relevant loci. '
-        'The supplementary panels separate the six feature combinations.\n\n'
+        f'{comparisons}\n\n'
         'Colour shows the signed phylogeny-adjusted log-odds coefficient, saturated at ±4. '
         'Positive pairs place the earlier coordinate on the vertical axis and negative pairs '
         'place it on the horizontal axis. The axes do not indicate model direction. '

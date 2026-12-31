@@ -352,9 +352,10 @@ def main(argv=None):
     version_option(p)
     for key in ("input", "tree", "out"):
         p.add_argument("--"+key, type=Path, required=True)
-    p.add_argument("--features", choices=("profiles", "alleles"), default=argparse.SUPPRESS,
-                   help="DBG cleaner only. Prefer SNPs and filtered profiles when analysis/ "
-                        "is available. Use alleles for legacy full-allele calculations.")
+    p.add_argument("--features", choices=("profiles", "profiles-with-snps", "alleles"),
+                   default=argparse.SUPPRESS,
+                   help="DBG cleaner only. With analysis/ test carriage and allele profiles by default. "
+                        "Use profiles-with-snps for revision 2 or alleles for legacy full alleles.")
     p.add_argument("--masked-calls", action="store_true",
                    help="Use legacy pairwise missingness for comparison or revision 1 resume.")
     p.add_argument("--min-maf", type=float, default=.05)

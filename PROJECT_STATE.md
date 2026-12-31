@@ -23,10 +23,10 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 - Conditional bounded Tool 1 shares covariance preparation by exact mask
   and null fits by mask and restricted response. Packed tiles check four
   cells. Progressive dense rejection preserves full candidate coverage.
-  Profiles default to tree nulls and dense effects under `$OUT/tree/`.
+  Profiles default to tree nulls and dense effects under `$OUT/tree/profiles/`.
   Reference and legacy modes retain dense defaults. Set `NULL_BACKEND=dense`
   for existing dense runs, including progress, resume and view refresh.
-  Both profile backends keep revision 2 and separate checkpoints.
+  Both profile backends use separate checkpoints.
   Never combine nulls across sample sets. Inspect worker seconds and cache
   counts with `--progress`. The synthetic `--benchmark` compared 64 VV
   pairs at 613 isolates. Tree and dense decisions matched and the tree
@@ -36,9 +36,9 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   them. The legacy unitig workflow retains its historical numbering.
   The runner's read-only `--progress` reports committed conditional work
   including null fits per response. No matched 0.9.6 timing is available.
-- Tool 2 groups carriage and within-gene variants into three panels in
-  `paper.svg`. The six feature combinations remain in `paper_layers.svg`
-  and the interactive filters. Each panel shows the strongest fitted
+- Tool 2 displays carriage and allele profiles in three panels in
+  `paper.svg` and three interactive filters. Only SNP-inclusive runs
+  retain six filters and `paper_layers.svg`. Each panel shows the strongest fitted
   coefficient per cell and sign. `paper_caption.txt` reports placement,
   omissions and cutoffs. These are display choices only.
 - Option C Tool 2 uses the DBG cleaner 0.5 chromosome projection from
@@ -56,9 +56,11 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   reviewed root or `RAW_TREE` to select the raw input. No reconstruction is needed.
 - [Option C](docs/conditional.md) targets DBG cleaner 0.4.0 runs. Prefer
   the stable species directory and check the stage receipt when present.
-  Preserve legacy timestamped run names. Use
-  carriage, retained SNP patterns and observed complete profiles with
-  separate revision 2 conditional checkpoints. The compact runner requires
+  Preserve legacy timestamped run names. Revision 3 tests carriage and
+  complete allele profiles only. SNP calls define profiles and never enter
+  the revision 3 Bonferroni family separately. Recalculate in a separate
+  directory. Use `FEATURES=profiles-with-snps` or `--features profiles-with-snps`
+  for revision 2 checkpoints and the original paths. The compact runner requires
   an analysis directory. Graph-only runs retain revision 1. Option C
   performance, recovery and calibration have not been evaluated.
 - Historical DBG cleaner 0.1.2 results used carriage and full coding

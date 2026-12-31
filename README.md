@@ -8,7 +8,8 @@ causality or biological epistasis.
 
 For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
 and a matching rooted tree. With DBG cleaner 0.4 or 0.5, KOVAR tests locus
-carriage, SNP patterns and filtered allele profiles (Option C).
+carriage and filtered allele profiles. Retained SNP calls define the
+profiles. Individual SNPs are excluded from the default association tests.
 It requires no KOVAR reconstruction, unitig catalogue, Cuttlefish,
 `gfa1_parser`. The standard installation includes Numba for tree nulls.
 Install DBG cleaner separately to build the graph. Existing marker-enabled
@@ -27,7 +28,7 @@ kovar-visualise --input cleaner-run --results results --out view
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`
 for the interactive reference map and `view/paper.svg` for the three-panel
-figure. `view/paper_layers.svg` separates the six feature combinations.
+figure comparing carriage pairs, mixed pairs and profile pairs.
 `view/paper_caption.txt` reports the cutoffs and placement counts. Tool 2 reads the
 DBG cleaner 0.5 chromosome projection in `overview.html` when present.
 Otherwise it selects a graph sample. Override with `--reference SAMPLE_ID`
@@ -42,8 +43,11 @@ during a run. Use `--view-only` to update the figures without running Tool 1.
 Set `DBG_PREVIEW` to supply a separate preview for the same graph or
 `REFERENCE` to choose a sample.
 The [default tree solver](docs/conditional.md#choosing-a-null-backend)
-writes under `$OUT/tree/`. Set `NULL_BACKEND=dense` for previous dense runs,
-including progress checks, resumes and figure refreshes.
+writes under `$OUT/tree/profiles/`. Start a new run for this feature set.
+To resume or inspect the older SNP-inclusive calculation in its original
+directory, set `FEATURES=profiles-with-snps` on the runner or use
+`--features profiles-with-snps` with Tool 1. Keep `NULL_BACKEND=dense`
+for previous dense runs, including progress checks, resumes and figure refreshes.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 

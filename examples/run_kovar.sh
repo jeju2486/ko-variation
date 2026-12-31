@@ -25,21 +25,32 @@ out=${OUT:-$root/kovar_output/$species}
 py=${KOVAR_PYTHON:-python}
 bp=${DISTAL_BP:-10000}
 backend=${NULL_BACKEND:-tree}
+features=${FEATURES:-profiles}
+base_out=$out
 case "$backend" in
     dense) ;;
-    tree)
-        # Reuse a reviewed root if present, but keep calculated outputs separate.
-        saved="$out/prepared_inputs/${species}_core.rooted.treefile"
-        if [[ ! ${TREE:-} && ! ${RAW_TREE:-} && -f $saved ]]; then export TREE="$saved"; fi
-        out="$out/tree" ;;
+    tree) out="$out/tree" ;;
     *) echo "NULL_BACKEND must be dense or tree" >&2; exit 2 ;;
+esac
+# Prefer the same reviewed root across backends and feature sets.
+if [[ ! ${TREE:-} && ! ${RAW_TREE:-} ]]; then
+    for base in "$base_out" "$out"; do
+        saved="$base/prepared_inputs/${species}_core.rooted.treefile"
+        if [[ -f $saved ]]; then export TREE="$saved"; break; fi
+    done
+fi
+# Keep the original SNP-inclusive checkpoint, view and log intact.
+case "$features" in
+    profiles) out="$out/profiles" ;;
+    profiles-with-snps) ;; # Original revision 2 paths and settings.
+    *) echo "FEATURES must be profiles or profiles-with-snps" >&2; exit 2 ;;
 esac
 
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
 if [[ $mode == --progress ]]; then
     results=${RESULTS:-$out/results}
-    if [[ ! ${RESULTS:-} && ! -e $results ]]; then
+    if [[ $features == profiles-with-snps && ! ${RESULTS:-} && ! -e $results ]]; then
         shopt -s nullglob
         legacy=("$out"/conditional-profiles-*-"$bp"bp/conditional.sqlite)
         [[ ${#legacy[@]} == 1 ]] || { echo "Set RESULTS to the active calculation directory." >&2; exit 1; }
@@ -80,14 +91,14 @@ tee_options=()
 if [[ $mode != --fresh ]]; then
     tee_options=(-a)
     legacy="$out/conditional-profiles-$dataset-${bp}bp"
-    if [[ ! ${RESULTS:-} && ! -e $results && -f $legacy/conditional_identity.json ]]; then
+    if [[ $features == profiles-with-snps && ! ${RESULTS:-} && ! -e $results && -f $legacy/conditional_identity.json ]]; then
         results=$legacy
     fi
     [[ -f $results/conditional_identity.json ]] || { echo "No previous run in $results. Check RESULTS and DBG_RUN." >&2; exit 1; }
 fi
 [[ ! -L $log && ! -L $results && ! -L $view ]] || { echo "Refusing linked outputs" >&2; exit 1; }
 visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh
-           --expected-null-backend "$backend")
+           --expected-null-backend "$backend" --expected-features "$features")
 if [[ -n ${REFERENCE:-} ]]; then visualise+=(--reference "$REFERENCE"); fi
 if [[ -n ${DBG_PREVIEW:-} ]]; then visualise+=(--reference-preview "$DBG_PREVIEW"); fi
 if [[ $mode == --view-only ]]; then
@@ -95,9 +106,9 @@ if [[ $mode == --view-only ]]; then
     exec "${visualise[@]}"
 fi
 {
-    echo "[$(date -Is)] $mode | $run -> $results"
+    echo "[$(date -Is)] $mode | $features | $run -> $results"
     echo "Rooted tree: $tree"
-    "$py" -m ko_variation.calculate --features profiles --input "$run" --tree "$tree" \
+    "$py" -m ko_variation.calculate --features "$features" --input "$run" --tree "$tree" \
         --out "$results" --search bounded --null-backend "$backend" --effect-backend dense \
         --threads "${THREADS:-4}" --distal-bp "$bp" "$mode"
     "${visualise[@]}"

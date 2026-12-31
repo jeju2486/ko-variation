@@ -40,13 +40,22 @@ available or the inputs, tree or calculation settings have changed.
 The thread count can change. The Bash runner uses `flock` to prevent
 concurrent runs in one output directory.
 
-The default paths are `$OUT/tree/results/`, `$OUT/tree/view/matrix.html` and
-`$OUT/tree/calculation.log`. Dense runs omit the `tree/` component.
+The default paths are `$OUT/tree/profiles/results/`, `$OUT/tree/profiles/view/matrix.html`
+and `$OUT/tree/profiles/calculation.log`. Dense runs omit the `tree/` component.
+The new feature set requires a fresh calculation. The previous SNP-inclusive
+checkpoints, figures and logs remain in their original directories. To inspect
+or resume those runs, keep their original backend and set `FEATURES=profiles-with-snps`.
+
+```sh
+FEATURES=profiles-with-snps bash examples/run_kovar.sh mydataset --progress
+FEATURES=profiles-with-snps THREADS=32 bash examples/run_kovar.sh mydataset --re-run
+```
+
 Input hashes stay in metadata. Use a separate
 `OUT` to keep different runs side by side. A fresh run replaces only
 known calculation and view files. It leaves unrelated files, prepared
-inputs and older tagged directories alone. When the new results directory
-is absent, `--re-run` also looks for the matching historical tagged calculation.
+inputs and older tagged directories alone. Only SNP-inclusive mode falls
+back to a matching historical tagged calculation when results are absent.
 Set `RESULTS` to select an explicit calculation directory. Before refreshing
 figures, the runner checks the recorded null backend against `NULL_BACKEND`.
 
@@ -60,8 +69,9 @@ priority. A missing explicit path is an error.
 
 For raw input only, the runner uses Biopython (`python -m pip install biopython`)
 to midpoint-root the tree and caches the result in
-`$OUT/tree/prepared_inputs/<species>_core.midpoint.treefile` for tree runs.
-Dense runs use `$OUT/prepared_inputs/`. A JSON sidecar
+`$OUT/tree/profiles/prepared_inputs/<species>_core.midpoint.treefile` for tree runs.
+Dense runs use `$OUT/profiles/prepared_inputs/`. SNP-inclusive runs omit
+the `profiles/` component. A JSON sidecar
 records the source and rooted tree hashes. It requires matching sample IDs and keeps every tip.
 Check that midpoint rooting suits the analysis. Supply a reviewed root with
 `TREE` when available. A changed tree requires a fresh calculation.
@@ -130,9 +140,10 @@ when the run includes `analysis/`. Incomplete analyses raise an error.
 Older graph-only inputs default to `--features alleles`, which preserves
 the earlier full-allele and optional marker calculation. Select that mode
 explicitly to resume a historical analysis after adding SNP files.
-Option C uses revision 2 of the conditional checkpoint and a separate
-output directory from revision 1. It excludes unitig markers and full
-sequences from the tested feature set.
+Revision 3 tests carriage and complete profiles. Use `--features profiles-with-snps`
+to resume revision 2 with individual SNP patterns included. Each revision
+requires a separate directory, including when using `--fresh`. Both exclude
+unitig markers and full sequences from the tested feature set.
 
 The reader checks the graph schema, sample order, binary tables, IDs, parent
 links, copy counts, allele placements and mask consistency. Keep these products
@@ -140,16 +151,16 @@ together with the results. The identity records their content digests.
 
 - `carriage.tsv` records assigned copies at a position-specific locus.
   Zero means no assigned detection. Family membership cannot replace it.
-- Each `snp` is one retained within-locus call vector in `analysis/patterns.tsv`
-  with its own `pattern_masks.tsv` row. Multiple columns with identical calls
-  and masks contribute one SNP label. `variants.tsv` and `pattern_sources.tsv`
+- Each retained SNP pattern in `analysis/patterns.tsv` has its own
+  `pattern_masks.tsv` row. These vectors define profile membership. Only
+  revision 2 also tests them individually. `variants.tsv` and `pattern_sources.tsv`
   preserve the one-based alignment positions, bases and original allele IDs.
 - Each `profile` represents an observed sequence of states across **all**
   retained columns at one locus. Full alleles differing only at excluded
   sites are grouped. Membership uses `alleles.tsv`, `allele_callable.tsv`
   and the SNP calls. The intersection of all retained site masks defines
   complete observations. A missing site excludes that observation from
-  the profile comparison but leaves other callable SNPs available.
+  the profile comparison while leaving carriage unchanged.
   Each profile is compared with the other complete profiles. A locus
   without retained sites contributes no profile. Carriage stays independent.
 - The cleaner thresholds in `analysis/settings.json` define which sites
@@ -161,23 +172,23 @@ together with the results. The identity records their content digests.
   interval callability. Option C ignores marker tables and `hits.tsv`.
 
 The two letters in a component follow lexicographic locus ID order. C denotes
-carriage and V denotes a SNP pattern or a filtered profile in Option C.
+carriage and V denotes a filtered allele profile in revision 3.
 
 | Component | Samples |
 |---|---|
 | CC | All samples |
 | VC | First variant's callable samples, including both states of the other locus |
 | CV | Second variant's callable samples, including both states of the other locus |
-| VV | Intersection of both variant masks, including SNP–profile comparisons |
+| VV | Intersection of both profile masks |
 
 Each feature must vary and have minor frequency at least 0.05 on its own
 population above, before intersecting masks. A constant carriage row can have
 informative variants. No carriage significance gate applies. The Bonferroni
 denominator counts **all retained cross-locus label pairs** once across all
 components before pair eligibility. Multiple labels for an identical test
-therefore make the correction conservative. For instance, a profile and
-a SNP with identical calls still contribute separate labels. A retained
-SNP pattern spanning multiple linked columns contributes just one label.
+therefore make the correction conservative. Revision 3 excludes individual
+SNP labels from this count. The denominator and corrected cutoff change,
+so filtering old significant results cannot reproduce the new calculation.
 Default family alpha is 0.05.
 Each joint table must have at least 20 observations in each cell. Only positive
 cell minima are supported.
@@ -324,7 +335,7 @@ even when a projection exists, use KOVAR's `--reference SAMPLE_ID` or
 `REFERENCE=SAMPLE_ID` instead of a preview override.
 
 **Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
-one of six layers, search by family, locus or feature, and drag to zoom.
+one of three layers, search by family, locus or feature, and drag to zoom.
 Hover to preview a fitted pair on the ring and both neighbourhoods. Click
 to pin it, then click the same cell to cycle through its associations.
 The arrows step through the selection. Expand the details for the original
@@ -334,11 +345,11 @@ is the minimum parent CDS gap defined above. Map PNG saves the current map.
 Expand Help and interpretation for placement symbols and missing data.
 
 **Paper figures.** `view/paper.svg` compares gene carriage with carriage (A),
-carriage with a within-gene variant (B), and variants at different loci (C).
-Both orientations of a carriage–variant pair appear in B. Variants include
-SNP patterns and allele profiles defined by retained sites. The supplement
-`view/paper_layers.svg` separates all six feature combinations. The two SVGs
-use editable text and the region and resolution specified at export.
+carriage with an allele profile (B), and profiles at different loci (C).
+Both orientations of a carriage–profile pair appear in B. Only legacy
+SNP-inclusive results have six interactive layers and an additional
+`view/paper_layers.svg`. Each SVG uses editable text and the region and
+resolution specified at export.
 Browser filters affect only the interactive map and its PNG.
 
 Each panel selects the largest absolute fitted β per cell and sign and
@@ -351,8 +362,8 @@ Blank space indicates no displayed estimate. Panels can differ in callable
 samples and share tests. `view/paper_caption.txt` reports cutoffs, plotted
 peaks, distinct peak tests and omitted labels.
 
-**Chromosome coordinates.** Both axes, the linked ring and both SVGs
-use the same chromosome and length. Carriage, SNP and profile labels inherit
+**Chromosome coordinates.** Both axes, the linked ring and the paper figures
+use the same chromosome and length. All feature labels inherit
 the parent locus position. The ring follows DBG cleaner's orientation and
 origin. The ring and neighbourhood tracks identify estimated positions.
 Regional SVGs outline pairs with at least one estimated position.

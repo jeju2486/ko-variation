@@ -105,7 +105,7 @@ def render(args, n, summary, annotations, features=None):
         raise ValueError("View products already exist. Choose another output directory.")
     if features is not None and summary.get("features") == "profiles":
         from .profile_view import ProfileMap
-        view = ProfileMap(args, features, summary["dataset"])
+        view = ProfileMap(args, features, summary["dataset"], summary.get("include_snps", True))
         n = max(1, len(view.order))
     rows, cols = region(args.region, n)
     if view:
@@ -237,7 +237,7 @@ def render(args, n, summary, annotations, features=None):
         if not args.refresh:
             print(f"[visualise] {shown:,} mapped labels, {view.unplaced:,} unplaced. "
                   f"{args.out/'matrix.html'} and {args.out/'paper.svg'}")
-        return
+        return meta
     template = files("ko_variation").joinpath("templates/association_matrix.html").read_text(encoding="utf8")
     before, after = template.split("/*TILES*/")
     with (args.out/"matrix.html").open("w", encoding="utf8") as page:
@@ -261,6 +261,8 @@ def refresh_profiles(args, summary, features):
         info = read_json(previous) if previous.is_file() else {}
         if not info.get("profiles"):
             raise ValueError(f"Refusing to replace an unrecognised view in {out}")
+        if info.get("include_snps", True) != summary.get("include_snps", True):
+            raise ValueError("Choose a separate view directory when changing the tested feature set")
         for name in ("paper_layers.svg", "paper_caption.txt"):
             if (out/name).exists() and name not in info.get("paper_files", []):
                 raise ValueError(f"Refusing to replace an unrelated file: {out/name}")
@@ -269,8 +271,9 @@ def refresh_profiles(args, summary, features):
     with TemporaryDirectory(dir=out) as tmp:
         staged = argparse.Namespace(**vars(args))
         staged.out = Path(tmp)
-        render(staged, max(1, len(features)), summary, True, features)
-        for name in ("bins.tsv.gz", "regions.tsv.gz", *PROFILE_FILES, "matrix.html", "visualisation.json"):
+        meta = render(staged, max(1, len(features)), summary, True, features)
+        for name in ("bins.tsv.gz", "regions.tsv.gz", "locus_order.tsv.gz", "unplaced.tsv.gz",
+                     *meta["paper_files"], "matrix.html", "visualisation.json"):
             (Path(tmp)/name).replace(out/name)
     print(f"[visualise] {out/'matrix.html'} and {out/'paper.svg'}")
 
@@ -283,6 +286,8 @@ def main(argv=None):
     p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
     p.add_argument("--expected-null-backend", choices=("dense", "tree"),
                    help="Reject a different calculation backend before writing the view")
+    p.add_argument("--expected-features", choices=("profiles", "profiles-with-snps"),
+                   help="Check the runner's selected profile feature set before writing the view")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--reference", help="Use a graph sample ID instead of the DBG cleaner projection")
     source.add_argument("--reference-preview", type=Path,
@@ -312,6 +317,15 @@ def main(argv=None):
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
         identity = read_json(args.results/"conditional_identity.json")
+        if summary.get("features") == "profiles":
+            include_snps = summary.get("include_snps", True)
+            if identity.get("revision") != (2 if include_snps else 3):
+                p.error("Profile summary disagrees with checkpoint revision")
+            expected = "profiles-with-snps" if include_snps else "profiles"
+            if args.expected_features and args.expected_features != expected:
+                p.error(f"Results require FEATURES={expected}. Check RESULTS.")
+        elif args.expected_features:
+            p.error("Expected a DBG cleaner profile calculation")
         backend = identity["settings"].get("null_backend", "dense")
         if args.expected_null_backend and backend != args.expected_null_backend:
             p.error(f"Results use {backend} nulls. Check RESULTS or set NULL_BACKEND={backend}.")
@@ -334,7 +348,8 @@ def main(argv=None):
         else:
             render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
         return 0
-    if args.refresh or args.reference is not None or args.reference_preview or args.expected_null_backend:
+    if (args.refresh or args.reference is not None or args.reference_preview or
+            args.expected_null_backend or args.expected_features):
         p.error("--refresh and reference options require a DBG cleaner profile calculation")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")

@@ -240,11 +240,13 @@ def export_features(path, groups, families, analysis):
     write_gzip(path, header, sorted(rows()))
 
 
-def reset_profiles(out, previous, backend="dense"):
+def reset_profiles(out, previous, backend, revision):
     """Called under the calculation lock after validating inputs and tree."""
     if (out.is_symlink() or (out/"conditional_identity.json").is_symlink() or
-            previous.get("revision") != 2 or previous.get("settings", {}).get("features") != "profiles"):
+            previous.get("settings", {}).get("features") != "profiles"):
         raise ValueError("Only an existing Option C calculation can be replaced")
+    if previous.get("revision") != revision:
+        raise ValueError("Choose a separate output directory when changing the tested feature set")
     if previous["settings"].get("null_backend", "dense") != backend:
         raise ValueError("Choose a separate output directory when changing null backend")
     names = ["conditional_summary.json", "conditional.tsv.gz", "conditional_features.tsv.gz"]
@@ -291,9 +293,12 @@ def run(args):
         inputs = profiles.input_hashes(args.input)
     settings = {k: v for k, v in vars(args).items() if k not in
                 ("input", "out", "tree", "resume", "threads")}
+    revision = 1
     if analysis is not None:
+        # Preserve the original revision 2 identity for explicit SNP-inclusive resumes.
+        revision = 2 if analysis.include_snps else 3
         settings["features"] = "profiles"
-    identity = dict(revision=2 if analysis else 1, dataset=inputs, tree=digest(args.tree), settings=settings,
+    identity = dict(revision=revision, dataset=inputs, tree=digest(args.tree), settings=settings,
                     numpy=np.__version__, scipy=scipy.__version__,
                     code=fingerprints("cleaner", "conditional", "conditional_nulls", "profiles",
                                       "glmm", "kinship", "bounded_loci"))
@@ -313,7 +318,9 @@ def run(args):
     markers = len(graph.get("markers", {}))
     del graph
     counts = Counter(f.kind for _, labels in groups for f in labels)
-    kinds = ("carriage", "snp", "profile") if analysis else ("carriage", "allele", "marker")
+    kinds = ("carriage", "allele", "marker")
+    if analysis is not None:
+        kinds = ("carriage", "snp", "profile") if analysis.include_snps else ("carriage", "profile")
     print(f"[conditional] {args.null_backend} nulls, dense effects, {args.threads} workers", flush=True)
     print("[conditional] retained " + ", ".join(f"{counts[k]:,} {k}" for k in kinds), flush=True)
     bounded = args.search == "bounded"
@@ -326,7 +333,10 @@ def run(args):
         nulls = ConditionalNulls(tree.K, samples, None, bounded)
     family = family_size(groups)
     threshold = args.alpha/max(1, family)
-    reset = (lambda out, old: reset_profiles(out, old, args.null_backend)) if fresh else None
+    if analysis is not None:
+        print(f"[conditional] {len(groups):,} unique patterns, {family:,} cross-locus label pairs "
+              f"for Bonferroni correction", flush=True)
+    reset = (lambda out, old: reset_profiles(out, old, args.null_backend, revision)) if fresh else None
     with output_dir(args.out, "conditional", identity, args.resume, reset=reset), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
             stats = analyse(args, groups, spans, nulls, threshold, db)
@@ -341,7 +351,8 @@ def run(args):
                        bonferroni_tests=family, threshold=threshold if family else None,
                        elapsed_seconds=perf_counter()-started)
         if analysis is not None:
-            summary.update(features="profiles", cleaner_maf=analysis.settings["maf"],
+            summary.update(features="profiles", include_snps=analysis.include_snps,
+                           cleaner_maf=analysis.settings["maf"],
                            cleaner_min_call_rate=analysis.settings["min_call_rate"],
                            retained_sites=analysis.settings["counts"]["retained_sites"])
         atomic_json(args.out/"conditional_summary.json", summary)

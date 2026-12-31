@@ -8,7 +8,7 @@ bash examples/run_kovar.sh --benchmark-production --samples 613 --threads 2
 
 This runs Tool 1 in temporary directories with synthetic DBG cleaner
 profile inputs. Each panel has nine loci, five variable carriage features,
-five biallelic SNPs and ten profiles. The planted panel includes CC, CV,
+and ten profiles derived from five biallelic SNPs. The planted panel includes CC, CV,
 VC and VV associations. The second panel has no planted associations.
 The benchmark compares dense exhaustive, dense bounded and default tree
 bounded results, including the multiple-testing family, eligibility,
@@ -17,6 +17,7 @@ It reports score differences separately. Times include input validation,
 checkpoint writes and exports, excluding input generation, tree warm-up
 and visualisation. It does not read or change production files.
 
+The following historical results include individual SNP tests (revision 2).
 One local Windows run at 613 isolates and two workers gave these elapsed
 seconds after warm-up. Both bounded methods recovered the same 16 labels
 for A–B, C–D, E–F and G–H as exhaustive search. The final fitted coefficients

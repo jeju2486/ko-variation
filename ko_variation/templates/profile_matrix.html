@@ -55,7 +55,7 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 </style>
 <header><h1>KOVAR · Distal associations</h1>
 <div class="row"><a class="link" href="paper.svg" download>Paper SVG</a>
-<a class="link" href="paper_layers.svg" download>Supplement SVG</a>
+<a class="link" id="supplement" href="paper_layers.svg" download hidden>Supplement SVG</a>
 <a class="link" href="paper_caption.txt" download>Caption</a>
 <button id="save">Map PNG</button></div></header>
 <section id="overview" aria-label="Linked genomic positions">
@@ -146,6 +146,7 @@ function explain(f){
     f.n_callable&&"Callable  "+f.n_callable+"   Positive  "+f.n_positive,
     f.source_alleles&&"Source alleles  "+f.source_alleles].filter(Boolean).join("\n");
 }
+$("supplement").hidden=!m.include_snps;
 for(const [i,name] of m.layers.entries())$("layer").add(new Option(name,i));
 $("placement").options[1].text="Unplaced ("+fmt(m.unplaced)+")";
 $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
