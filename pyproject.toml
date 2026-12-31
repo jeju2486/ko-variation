@@ -12,6 +12,7 @@ license = "MIT"
 authors = [{name = "Seungwon Ko"}]
 dependencies = [
   "numpy>=1.23",
+  "numba>=0.59",
   "scipy>=1.9",
   "threadpoolctl>=2.2"
 ]
@@ -21,7 +22,7 @@ Repository = "https://github.com/jeju2486/ko-variation"
 
 [project.optional-dependencies]
 loci = ["pyahocorasick>=2.0"]
-tree = ["numba>=0.59"]
+tree = []  # Compatibility with earlier pip install '.[tree]' commands.
 
 [project.scripts]
 kovar-reconstruct = "ko_variation.reconstruct:main"

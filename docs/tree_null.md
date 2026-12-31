@@ -1,6 +1,6 @@
 # Tree-null backend
 
-Install with `python -m pip install '.[tree]'`. Tree nulls are the default
+Install with `python -m pip install .`. Tree nulls are the default
 for [DBG cleaner profiles](conditional.md#choosing-a-null-backend) except
 in reference mode. Legacy workflows default to dense nulls and can opt in
 with `--null-backend tree`.

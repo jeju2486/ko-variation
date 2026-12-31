@@ -29,8 +29,6 @@ class _Node:
     children: list["_Node"] = field(default_factory=list)
     parent: Optional["_Node"] = None
     depth: float = 0.0
-    tip_index: Optional[int] = None
-    desc_tips: Optional[np.ndarray] = None
 
     @property
     def is_leaf(self) -> bool:
@@ -188,6 +186,38 @@ def _assign_depths(root: _Node, missing_length: str) -> None:
             stack.append(child)
 
 
+def read_tree(path, missing_length="error"):
+    root = _NewickParser(Path(path).read_text(encoding="utf-8").strip()).parse()
+    _assign_depths(root, missing_length)
+    return root
+
+
+def mrca_matrix(root, samples):
+    """Unscaled dense covariance for selected tips. Never mutate the shared tree."""
+    index = {name: i for i, name in enumerate(samples)}
+    matrix = np.zeros((len(samples), len(samples)), dtype=np.float64)
+    descendants = {}
+    for node in _walk_postorder(root):
+        if node.is_leaf:
+            i = index.get(node.name)
+            if i is not None:
+                matrix[i, i] = node.depth
+                descendants[id(node)] = np.array([i], dtype=np.int64)
+            continue
+        groups = [descendants.pop(id(c)) for c in node.children if id(c) in descendants]
+        if not groups:
+            continue
+        descendants[id(node)] = np.concatenate(groups)
+        if node.depth:
+            for i, left in enumerate(groups):
+                for right in groups[i + 1:]:
+                    matrix[np.ix_(left, right)] = node.depth
+                    matrix[np.ix_(right, left)] = node.depth
+    if len(descendants.get(id(root), ())) != len(samples):
+        raise ValueError("Missing or duplicate selected tree tips")
+    return matrix
+
+
 def build_tree_covariance(
     tree_path: str | Path,
     sample_names: list[str],
@@ -209,8 +239,7 @@ def build_tree_covariance(
     if len(set(sample_names)) != len(sample_names):
         raise ValueError("Duplicate sample names found in FASTA")
     path = Path(tree_path)
-    root = _NewickParser(path.read_text(encoding="utf-8").strip()).parse()
-    _assign_depths(root, missing_length)
+    root = read_tree(path, missing_length)
     tips = [node for node in _walk_preorder(root) if node.is_leaf]
     if not tips:
         raise ValueError(f"No tips found in tree: {path}")
@@ -250,45 +279,8 @@ def build_tree_covariance(
             f"examples: {extra[:5]}\n"
         )
 
-    for index, sample in enumerate(sample_names):
-        tip_by_name[sample].tip_index = index
-    for node in _walk_postorder(root):
-        if node.is_leaf:
-            node.desc_tips = (
-                np.empty(0, dtype=np.int64)
-                if node.tip_index is None
-                else np.array([node.tip_index], dtype=np.int64)
-            )
-        else:
-            arrays = [
-                child.desc_tips
-                for child in node.children
-                if child.desc_tips is not None and child.desc_tips.size
-            ]
-            node.desc_tips = (
-                np.concatenate(arrays) if arrays else np.empty(0, dtype=np.int64)
-            )
-
     n = len(sample_names)
-    K = np.zeros((n, n), dtype=np.float64)
-    for sample in sample_names:
-        tip = tip_by_name[sample]
-        assert tip.tip_index is not None
-        K[tip.tip_index, tip.tip_index] = tip.depth
-    for node in _walk_preorder(root):
-        if node.is_leaf:
-            continue
-        groups = [
-            child.desc_tips
-            for child in node.children
-            if child.desc_tips is not None and child.desc_tips.size
-        ]
-        for i, left in enumerate(groups):
-            for right in groups[i + 1:]:
-                K[np.ix_(left, right)] = node.depth
-                K[np.ix_(right, left)] = node.depth
-
-    K = 0.5 * (K + K.T)
+    K = mrca_matrix(root, sample_names)
     mean_diag = float(np.mean(np.diag(K)))
     if not np.isfinite(mean_diag) or mean_diag <= 0:
         raise ValueError("Invalid tree covariance scale; check rooting and branch lengths")

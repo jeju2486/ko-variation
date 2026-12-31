@@ -276,6 +276,8 @@ def main(argv=None):
     for key in ("input", "results", "out"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--refresh", action="store_true", help="Replace the generated Option C view files")
+    p.add_argument("--expected-null-backend", choices=("dense", "tree"),
+                   help="Reject a different calculation backend before writing the view")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--reference", help="Use a graph sample ID instead of the DBG cleaner projection")
     source.add_argument("--reference-preview", type=Path,
@@ -304,7 +306,11 @@ def main(argv=None):
         if "features_digest" not in summary:
             p.error("Resume kovar-calculate once to export the conditional feature table")
         features = args.results/"conditional_features.tsv.gz"
-        inputs = read_json(args.results/"conditional_identity.json")["dataset"]
+        identity = read_json(args.results/"conditional_identity.json")
+        backend = identity["settings"].get("null_backend", "dense")
+        if args.expected_null_backend and backend != args.expected_null_backend:
+            p.error(f"Results use {backend} nulls. Check RESULTS or set NULL_BACKEND={backend}.")
+        inputs = identity["dataset"]
         if "analysis" in inputs:
             from .profiles import input_hashes
             current = input_hashes(graph)
@@ -323,7 +329,7 @@ def main(argv=None):
         else:
             render(args, max(1, summary["retained_labels"]), summary, True, list(records(features)))
         return 0
-    if args.refresh or args.reference is not None or args.reference_preview:
+    if args.refresh or args.reference is not None or args.reference_preview or args.expected_null_backend:
         p.error("--refresh and reference options require a DBG cleaner profile calculation")
     info = dataset(args.input, ["genomic_order.tsv.gz"])
     summary = read_json(args.results/"calculation_summary.json")

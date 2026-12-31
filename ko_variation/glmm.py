@@ -431,7 +431,7 @@ def _profile_working(working, xatol=1e-6):
 
 def fit_logistic_mixed(
     y: np.ndarray,
-    K: np.ndarray,
+    K: np.ndarray | None,
     covariates: Optional[np.ndarray] = None,
     max_iter: int = 100,
     tolerance: float = 1e-7,
@@ -443,10 +443,15 @@ def fit_logistic_mixed(
 ) -> tuple[GLMMFit, dict[str, Any]]:
     """Fit a one-kernel logistic mixed model by PQL/pseudo-REML profiling."""
     y = np.asarray(y, dtype=np.float64).reshape(-1)
-    K = np.asarray(K, dtype=np.float64)
     n = y.size
-    if K.shape != (n, n):
-        raise ValueError("Kinship dimensions do not match the response")
+    if K is None:
+        if (tree_algebra is None or tree_algebra.has_shared_covariance is None
+                or len(tree_algebra.tip) != 2*n-1):
+            raise ValueError("A matching restricted tree is required without dense kinship")
+    else:
+        K = np.asarray(K, dtype=np.float64)
+        if K.shape != (n, n):
+            raise ValueError("Kinship dimensions do not match the response")
     if not np.all(np.isfinite(y)) or not np.all((y == 0.0) | (y == 1.0)):
         raise ValueError("Response must contain only finite binary 0/1 values")
     if int(max_iter) < 2:
@@ -488,7 +493,9 @@ def fit_logistic_mixed(
     tau_boundary = False
     status = "PQL_NOT_CONVERGED"
     message = "Maximum PQL iterations reached"
-    if kinship_eigensystem is None:
+    if K is None:
+        has_shared_covariance = tree_algebra.has_shared_covariance
+    elif kinship_eigensystem is None:
         off_diagonal = np.array(K, copy=True)
         np.fill_diagonal(off_diagonal, 0.0)
         has_shared_covariance = bool(
@@ -605,13 +612,19 @@ def fit_logistic_mixed(
 def fit_null_glmm(
     response: int,
     y: np.ndarray,
-    K: np.ndarray,
+    K: np.ndarray | None,
+    *,
+    dense_fallback=None,
     **kwargs,
 ) -> tuple[GLMMFit, dict[str, Any]]:
     fit, cache = fit_logistic_mixed(y, K, covariates=None, **kwargs)
     if kwargs.get("tree_algebra") is not None and fit.status not in ("OK", "MONOMORPHIC_RESPONSE"):
         tree_status = fit.status
         dense = dict(kwargs); dense.pop("tree_algebra")
+        if K is None:
+            if dense_fallback is None:
+                raise ValueError("Missing covariance provider for dense fallback")
+            K, dense["kinship_eigensystem"] = dense_fallback()
         fit, cache = fit_logistic_mixed(y, K, covariates=None, **dense)
         fit.message = f"Tree fallback: {tree_status}. " + fit.message
         if cache:

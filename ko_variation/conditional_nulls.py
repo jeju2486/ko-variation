@@ -55,44 +55,57 @@ class ConditionalNulls:
     def __init__(self, K, samples, tree_path, bounded):
         self.K = K
         self.samples = samples
-        self.width = (len(K)+7)//8
+        self.n = len(samples) if K is None else len(K)
+        self.width = (self.n+7)//8
         self.bounded = bounded
         self.root = None
         if tree_path is not None:
-            self.root = kinship._NewickParser(tree_path.read_text().strip()).parse()
-            kinship._assign_depths(self.root, "error")
+            self.root = kinship.read_tree(tree_path)
+            leaves = [v for v in kinship._walk_preorder(self.root) if v.is_leaf]
+            tips = {v.name: v.depth for v in leaves}
+            if (len(leaves) != len(samples) or len(tips) != len(samples)
+                    or tips.keys() != set(samples)):
+                raise ValueError("Tree tips must match graph samples exactly")
+            self.scale = float(np.mean([tips[s] for s in samples]))
+            if not np.isfinite(self.scale) or self.scale <= 0:
+                raise ValueError("Invalid tree covariance scale")
         # Estimated retained array sizes. In-flight fits are separate.
         self.subsets = SharedCache(128 << 20)
         self.nulls = SharedCache(128 << 20)
 
     def vector(self, bits):
         data = np.frombuffer(bits.to_bytes(self.width, "little"), dtype="u1")
-        return np.unpackbits(data, count=len(self.K), bitorder="little")
+        return np.unpackbits(data, count=self.n, bitorder="little")
 
-    def subset(self, mask):
+    def subset(self, mask, *, dense=False):
         indices = np.flatnonzero(self.vector(mask))
-        sub = self.K[np.ix_(indices, indices)]
+        cost = 4096 + 256*len(indices) + self.width
+        if self.root is not None and not dense:
+            from .tree_null import TreeAlgebra
+            tree = TreeAlgebra.from_root(self.root, [self.samples[i] for i in indices])
+            return (indices, None, None, tree), cost
+        if self.K is None:
+            sub = kinship.mrca_matrix(self.root, [self.samples[i] for i in indices])
+            sub /= self.scale  # Match the dense cohort then subset normalization.
+        else:
+            sub = self.K[np.ix_(indices, indices)]
         scale = sub.diagonal().mean()
         if scale <= 0:
             raise ValueError("Zero tree covariance on a callable subset")
         sub /= scale
-        cost = 4096 + 256*len(indices) + self.width
-        if self.root is None:
-            return (indices, sub, glmm.prepare_kinship_eigensystem(sub), None), cost+2*sub.nbytes
-        from .tree_null import TreeAlgebra
-        tree = TreeAlgebra.from_root(self.root, [self.samples[i] for i in indices])
-        return (indices, sub, None, tree), cost+sub.nbytes
+        return (indices, sub, glmm.prepare_kinship_eigensystem(sub), None), cost+2*sub.nbytes
 
-    def effect_inputs(self, mask):
-        """Recover the dense alternative-model inputs only for distal hits."""
-        (_, sub, eigen, _), _ = self.subsets.get(mask, lambda: self.subset(mask))
-        if eigen is None:
-            eigen = glmm.prepare_kinship_eigensystem(sub)
+    def effect_inputs(self, mask, stats=None):
+        """Share dense inputs for effects and fallback within the same cache budget."""
+        key = mask if self.root is None else ("dense", mask)
+        (_, sub, eigen, _), reused = self.subsets.get(key, lambda: self.subset(mask, dense=True))
+        if stats is not None:
+            stats["dense_subset_hits" if reused else "dense_subset_builds"] += 1
         return sub, eigen
 
     def get(self, i, mask, ybits, stats):
         # Preserve the exact dense orientation for existing checkpoints.
-        # Only the optional tree search uses the 0.9.5 complement symmetry.
+        # Only bounded tree search uses the 0.9.5 complement symmetry.
         canonical = min(ybits, mask ^ ybits) if self.root is not None and self.bounded else ybits
         n = mask.bit_count()
         overhead = 4096 + 256*n + 2*self.width
@@ -106,7 +119,8 @@ class ConditionalNulls:
             y = self.vector(canonical)[indices]
             start = perf_counter_ns()
             model, cache = glmm.fit_null_glmm(i, y, sub, kinship_eigensystem=eigen,
-                                              tree_algebra=tree)
+                                              tree_algebra=tree,
+                                              dense_fallback=lambda: self.effect_inputs(mask, stats))
             stats["null_ns"] += perf_counter_ns()-start
             stats["null_fits"] += 1
             if tree is not None and model.message.startswith("Tree fallback:"):

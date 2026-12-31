@@ -417,7 +417,7 @@ def main(argv=None):
     if tree:
         from .tree_null import compiled_contrasts
         if compiled_contrasts is None:
-            p.error("Install the tree extra for compiled tree calculations")
+            p.error("Tree calculations need Numba. Install with python -m pip install -e .")
     started = clock()
     use_order = args.search == "bounded" or args.effect_backend == "neighbour"
     manifest = calculation_dataset(args.input, args.masked_calls and use_order)

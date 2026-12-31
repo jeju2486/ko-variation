@@ -124,12 +124,12 @@ def run(args, path):
     path.write_text("(" + ",".join(clades) + ");", encoding="ascii")
     K = build_tree_covariance(path, samples).K
     L = np.linalg.cholesky(K)
-    engines = {m: ConditionalNulls(K, samples, path if m == "tree" else None, True)
+    engines = {m: ConditionalNulls(None if m == "tree" else K, samples, path if m == "tree" else None, True)
                for m in METHODS}
     # Compile the same tree kernels before timing without touching the scan caches or RNG.
     warm = np.arange(args.samples)
     all_tips = np.ones(args.samples, dtype=bool)
-    evaluate("tree", ConditionalNulls(K, samples, path, True),
+    evaluate("tree", ConditionalNulls(None, samples, path, True),
              (True, all_tips, warm % 2 == 0, warm % 4 < 2, all_tips, all_tips))
     rows = []
     for panel in range(args.panels):
@@ -154,7 +154,7 @@ def main():
     if args.out and args.out.exists():
         p.error("Choose a new --out file")
     if tree_null.numba is None:
-        p.error("Install tree support with python -m pip install -e '.[tree]'")
+        p.error("Install tree support with python -m pip install -e .")
     print(f"Synthetic benchmark: n={args.samples}, panels={args.panels}, seed={args.seed}", flush=True)
     with TemporaryDirectory() as tmp, threadpool_limits(limits=1):
         rows = run(args, Path(tmp)/"synthetic.nwk")

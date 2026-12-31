@@ -7,6 +7,14 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Tree nulls skip dense cohort and subset matrices. Dense fallback and effect
+  fits reuse bounded, mask-specific eigensystems. Numba is a base dependency.
+  The runner checks the backend before refreshing figures. The synthetic
+  `--benchmark-production` compares full Tool 1 runs through export.
+  The 613-isolate planted panel used two dense builds for nine effects.
+  Previous tree scores, signed effects and revision 2 resume matched on
+  the synthetic panel. See benchmarks/README.md for timings and scope.
+
 - `benchmarks.unresolved` compares masks with forced target or absent
   calls on a fixed family. Keep observed carriage separate from allele
   callability. Synthetic sensitivity is documented in benchmarks/README.md.

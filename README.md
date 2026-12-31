@@ -10,8 +10,9 @@ For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
 and a matching rooted tree. With DBG cleaner 0.4 or 0.5, KOVAR tests locus
 carriage, SNP patterns and filtered allele profiles (Option C).
 It requires no KOVAR reconstruction, unitig catalogue, Cuttlefish,
-`gfa1_parser`. Install the tree extra for the default profile solver and DBG cleaner separately to
-build the graph. Existing marker-enabled graphs remain supported.
+`gfa1_parser`. The standard installation includes Numba for tree nulls.
+Install DBG cleaner separately to build the graph. Existing marker-enabled
+graphs remain supported.
 
 | Current workflow | Command | Output |
 |---|---|---|
@@ -19,7 +20,7 @@ build the graph. Existing marker-enabled graphs remain supported.
 | Tool 2 · Visualisation | `kovar-visualise` | Interactive map and paper figure |
 
 ```sh
-python -m pip install -e '.[tree]'
+python -m pip install -e .
 kovar-calculate --features profiles --input cleaner-run --tree rooted.nwk --out results --mode production
 kovar-visualise --input cleaner-run --results results --out view
 ```
@@ -49,7 +50,7 @@ full-allele workflow and checkpoint format.
 
 The legacy [three-tool workflow](docs/three_tools.md) retains its original numbering and separates
 Panaroo-based locus reconstruction, statistical analysis and offline display.
-Install the development checkout with `python -m pip install -e '.[loci,tree]'`.
+Install the development checkout with `python -m pip install -e '.[loci]'`.
 
 | Command | Inputs | Main output |
 |---|---|---|
@@ -81,7 +82,7 @@ kovar-calculate --version
 ```
 
 The base distribution installs the three commands above. The legacy workflow
-can add the `loci` and `tree` extras. To keep the older
+can add the `loci` extra. To keep the older
 command aliases and downstream reports, install the optional package from
 the same checkout. Omit the extras for the basic research commands.
 
@@ -93,7 +94,7 @@ Downstream Python imports now use `kovar_research`. The core package still
 includes direct discovery via `python -m ko_variation.discovery`.
 
 The separate graph discovery command supports tiled pair search for the tree-null
-backend. Install `.[tree]` and use `--null-backend tree` with the default
+backend. Use `--null-backend tree` with the default
 PC-screened hierarchy to enable it. Dense fitting remains the default.
 
 ## Direct graph discovery

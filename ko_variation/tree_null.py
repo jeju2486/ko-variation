@@ -5,7 +5,6 @@ No fastmath, approximate sigmoid or per-response eigenvectors are used.
 """
 from dataclasses import dataclass
 import math
-from pathlib import Path
 import numpy as np
 from . import kinship
 try:
@@ -100,6 +99,7 @@ class TreeAlgebra:
     tip: np.ndarray
     length: np.ndarray
     engine: str = 'numba'
+    has_shared_covariance: bool | None = None
 
     @classmethod
     def load(cls, path, engine='numba'):
@@ -108,8 +108,7 @@ class TreeAlgebra:
 
     @classmethod
     def from_newick(cls, path, samples, engine='numba'):
-        root = kinship._NewickParser(Path(path).read_text().strip()).parse()
-        kinship._assign_depths(root, 'error')
+        root = kinship.read_tree(path)
         return cls.from_root(root, samples, engine)
 
     @classmethod
@@ -123,22 +122,28 @@ class TreeAlgebra:
         if not np.isfinite(scale) or scale<=0:
             raise ValueError('Tree has invalid covariance normalization')
         left, right, tip, length = [],[],[],[]
+        deepest = 0.
         def append(a,b,s,d):
             left.append(a);right.append(b);tip.append(s);length.append(d)
             return len(tip)-1
         def visit(node):
+            nonlocal deepest
             edge = 0.0 if node.parent is None else float(node.length)
             if node.is_leaf:
                 return append(-1,-1,lookup[node.name],edge) if node.name in lookup else None
             children = [v for child in node.children if (v:=visit(child)) is not None]
             if not children: return None
+            # The largest off-diagonal covariance is the deepest retained MRCA.
+            if len(children) > 1:
+                deepest = max(deepest, node.depth)
             current = children[0]
             for child in children[1:]: current = append(current,child,-1,0.0)
             length[current] += edge  # Contract unary nodes without moving the root.
             return current
         visit(root)
         return cls(np.array(left,dtype='i8'),np.array(right,dtype='i8'),
-                   np.array(tip,dtype='i8'),np.array(length,dtype='f8')/scale,engine)
+                   np.array(tip,dtype='i8'),np.array(length,dtype='f8')/scale,engine,
+                   deepest / scale > 1e-14)
 
     def apply(self, operation, *args):
         function = {'white':contrasts,'solve':tree_solve,'multiply':tree_multiply}[operation]

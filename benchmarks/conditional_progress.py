@@ -22,7 +22,7 @@ def report(rows):
             "exact_scores", "distal", "effect_fits", "failed_effect_labels"]
     if timed:
         keys.extend(("null_cache_hits", "subset_builds", "subset_hits", "complement_views",
-                     "tree_fallbacks", "refinement_rejected"))
+                     "tree_fallbacks", "dense_subset_builds", "dense_subset_hits", "refinement_rejected"))
     for key in keys:
         print(f"  {key:22} {counts[key]:>14,}")
     if timed:

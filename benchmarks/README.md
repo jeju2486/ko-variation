@@ -1,12 +1,47 @@
 # Manuscript reproducibility and development
 
+## Full conditional calculation
+
+```sh
+bash examples/run_kovar.sh --benchmark-production --samples 613 --threads 2
+```
+
+This runs Tool 1 in temporary directories with synthetic DBG cleaner
+profile inputs. Each panel has nine loci, five variable carriage features,
+five biallelic SNPs and ten profiles. The planted panel includes CC, CV,
+VC and VV associations. The second panel has no planted associations.
+The benchmark compares dense exhaustive, dense bounded and default tree
+bounded results, including the multiple-testing family, eligibility,
+exported labels, physical distance, fit status and signed effects.
+It reports score differences separately. Times include input validation,
+checkpoint writes and exports, excluding input generation, tree warm-up
+and visualisation. It does not read or change production files.
+
+One local Windows run at 613 isolates and two workers gave these elapsed
+seconds after warm-up. Both bounded methods recovered the same 16 labels
+for A–B, C–D, E–F and G–H as exhaustive search. The final fitted coefficients
+matched exactly. No method reported a label on the null panel.
+
+| Panel | Dense exhaustive | Dense bounded | Tree bounded |
+|---|---:|---:|---:|
+| Planted, seed 42 | 7.268 | 5.125 | 3.114 |
+| Null, seed 43 | 3.701 | 2.813 | 0.305 |
+
+Nine tree-path effect refits used two dense preparations and seven cache
+hits. The null panel required no dense preparations. In a separate paired
+run with the same settings, the previous tree code (`62a1eba`) took
+3.689 and 0.547 seconds, and the updated tree code took 3.287 and 0.321
+seconds respectively. All exported scores and effects matched between
+tree versions. These small panels cannot predict whole-cohort runtime or
+establish error rates.
+
 ## Conditional versus carriage-adjusted regression
 
-Install the tree extra once. The benchmark runs before any production
+The benchmark runs before any production
 input selection, output cleanup or checkpoint access.
 
 ```sh
-python -m pip install -e '.[tree]'
+python -m pip install -e .
 bash examples/run_kovar.sh --benchmark --samples 613 --panels 16 --out synthetic.tsv
 ```
 

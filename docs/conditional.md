@@ -5,7 +5,7 @@ runner. Panaroo membership, annotations and assemblies supply the graph.
 DBG cleaner supplies the inputs. **Tool 1** (`kovar-calculate`) calculates
 associations and **Tool 2** (`kovar-visualise`) draws the results.
 You can skip unitig reconstruction, Cuttlefish and `gfa1_parser`. Install
-`python -m pip install -e '.[tree]'` for the default profile calculation.
+`python -m pip install -e .` for the default profile calculation, including Numba.
 
 Use a fresh output directory, the unmodified cleaner directory and a rooted
 Newick tree with branch lengths and exactly the graph sample names. Supply a
@@ -47,7 +47,8 @@ Input hashes stay in metadata. Use a separate
 known calculation and view files. It leaves unrelated files, prepared
 inputs and older tagged directories alone. When the new results directory
 is absent, `--re-run` also looks for the matching historical tagged calculation.
-Set `RESULTS` to select an explicit calculation directory.
+Set `RESULTS` to select an explicit calculation directory. Before refreshing
+figures, the runner checks the recorded null backend against `NULL_BACKEND`.
 
 The Bash runner accepts a rooted Newick tree via `TREE`. With no tree
 override it reuses `$OUT/prepared_inputs/<species>_core.rooted.treefile`
@@ -405,7 +406,13 @@ locus, kind and ID. The legacy `--index` option is unavailable for conditional
 results. Older runs without exported feature tables or hashes still require
 a compatible resume to create them.
 
-The graph and dense covariance are held in memory. Distinct callable
-intersections can require many dense decompositions and null fits. Pair
+Tree nulls use the restricted tree directly. The deepest shared ancestor
+of two retained tips determines whether the covariance has any off-diagonal
+entry above the solver tolerance. Only dense fallbacks and signed effect
+refits request a dense covariance and eigensystem. Concurrent requests
+share the same preparation for each exact sample mask within the bounded
+subset cache. The progress report counts these requests under
+`dense_subset_builds` and `dense_subset_hits`. Older checkpoint rows lack
+those counters. Distinct intersections can still require many null fits. Pair
 enumeration remains quadratic in the retained pattern count. Start with a
 pilot before sizing a large cohort. See the [benchmark](../benchmarks/README.md).

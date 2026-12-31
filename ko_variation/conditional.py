@@ -116,7 +116,7 @@ def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, nu
                 if evidence[-1] == "distal":
                     if effect is None:
                         started = perf_counter_ns()
-                        sub, eigen = nulls.effect_inputs(mask)
+                        sub, eigen = nulls.effect_inputs(mask, stats)
                         effect, _ = glmm.fit_logistic_mixed(
                             y, sub, covariates=x[:, None], kinship_eigensystem=eigen)
                         stats["effect_fits"] += 1
@@ -129,15 +129,13 @@ def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, nu
                 yield row + [float(score.p_score), float(score.beta_score), *evidence, status, beta]
 
 
-def analyse(args, groups, spans, K, threshold, db, samples=None):
+def analyse(args, groups, spans, nulls, threshold, db):
     bounded = args.search == "bounded"
     if not bounded:
         groups = [(p, [label]) for p, labels in groups for label in labels]
-    n = len(K)
+    n = nulls.n
     width = (n+7)//8
     cutoff = chdtri(1, threshold)
-    tree_path = args.tree if args.null_backend == "tree" else None
-    nulls = ConditionalNulls(K, samples, tree_path, bounded)
     calls = PackedCalls(groups, width, args.min_cell_count) if bounded else None
 
     def packed(bits):
@@ -302,7 +300,7 @@ def run(args):
     if args.null_backend == "tree":
         from .tree_null import numba
         if numba is None:
-            raise ValueError("Tree nulls need Numba. Install with python -m pip install '.[tree]'")
+            raise ValueError("Tree nulls need Numba. Install with python -m pip install -e .")
         identity["numba"] = numba.__version__
         identity["code"].update(fingerprints("tree_null"))
     if args.resume and analysis is not None and completed_profiles(args.out, identity):
@@ -318,15 +316,20 @@ def run(args):
     kinds = ("carriage", "snp", "profile") if analysis else ("carriage", "allele", "marker")
     print(f"[conditional] {args.null_backend} nulls, dense effects, {args.threads} workers", flush=True)
     print("[conditional] retained " + ", ".join(f"{counts[k]:,} {k}" for k in kinds), flush=True)
-    tree = build_tree_covariance(args.tree, samples)
-    if tree.details["n_tree_tips"] != len(samples):
-        raise ValueError("Tree tips must match graph samples exactly")
+    bounded = args.search == "bounded"
+    if args.null_backend == "tree":
+        nulls = ConditionalNulls(None, samples, args.tree, bounded)
+    else:
+        tree = build_tree_covariance(args.tree, samples)
+        if tree.details["n_tree_tips"] != len(samples):
+            raise ValueError("Tree tips must match graph samples exactly")
+        nulls = ConditionalNulls(tree.K, samples, None, bounded)
     family = family_size(groups)
     threshold = args.alpha/max(1, family)
     reset = (lambda out, old: reset_profiles(out, old, args.null_backend)) if fresh else None
     with output_dir(args.out, "conditional", identity, args.resume, reset=reset), threadpool_limits(limits=1):
         with closing(sqlite3.connect(args.out/"conditional.sqlite")) as db:
-            stats = analyse(args, groups, spans, tree.K, threshold, db, samples)
+            stats = analyse(args, groups, spans, nulls, threshold, db)
         features = args.out/"conditional_features.tsv.gz"
         export_features(features, groups, families, analysis)
         summary = dict(stats, samples=len(samples), retained_patterns=len(groups),

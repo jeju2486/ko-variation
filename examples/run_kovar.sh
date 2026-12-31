@@ -6,6 +6,10 @@ if [[ ${1:-} == --benchmark ]]; then
     shift
     exec "${KOVAR_PYTHON:-python}" -m benchmarks.hierarchical "$@"
 fi
+if [[ ${1:-} == --benchmark-production ]]; then
+    shift
+    exec "${KOVAR_PYTHON:-python}" -m benchmarks.conditional_production "$@"
+fi
 species=
 mode=--fresh
 for arg in "$@"; do
@@ -82,7 +86,8 @@ if [[ $mode != --fresh ]]; then
     [[ -f $results/conditional_identity.json ]] || { echo "No previous run in $results. Check RESULTS and DBG_RUN." >&2; exit 1; }
 fi
 [[ ! -L $log && ! -L $results && ! -L $view ]] || { echo "Refusing linked outputs" >&2; exit 1; }
-visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh)
+visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" --out "$view" --refresh
+           --expected-null-backend "$backend")
 if [[ -n ${REFERENCE:-} ]]; then visualise+=(--reference "$REFERENCE"); fi
 if [[ -n ${DBG_PREVIEW:-} ]]; then visualise+=(--reference-preview "$DBG_PREVIEW"); fi
 if [[ $mode == --view-only ]]; then
