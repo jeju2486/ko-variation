@@ -5,27 +5,27 @@
 <title>KOVAR · Distal associations</title>
 <style>
 *{box-sizing:border-box}
-:root{--ink:#193344;--sub:#506473;--line:#d4dfe5;--field:#f2f5f7;--active:#007567}
+:root{--ink:#111;--sub:#505050;--line:#ccc;--field:#f3f3f3;--active:#111}
 body{margin:0 auto;max-width:1190px;padding:22px 30px;color:var(--ink);background:white;
- font:15px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+ font:15px/1.4 Arial,sans-serif;font-variant-numeric:tabular-nums}
 header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 header{justify-content:space-between;padding-bottom:15px}
 h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 9px}
-small,.muted,footer{font-size:13px;color:var(--sub)}
-button,select,input,.link{color:var(--ink);background:white;border:1px solid #a6b8c7;padding:7px 10px;
- font:inherit;border-radius:6px;max-width:100%}
+small,.muted{font-size:13px;color:var(--sub)}
+button,select,input,.link{color:var(--ink);background:white;border:1px solid #aaa;padding:5px 8px;
+ font:inherit;border-radius:0;max-width:100%}
 button,select,summary{cursor:pointer}button:hover,.link:hover{background:var(--field)}
 button:disabled{opacity:.45;cursor:default}
 a{color:var(--active)}.link{text-decoration:none}
 #overview{display:grid;grid-template-columns:138px minmax(0,1fr);align-items:center;gap:20px;
- background:var(--field);border-radius:10px;padding:6px 20px 6px 8px}
+ border-block:1px solid var(--line);padding:6px 20px 6px 8px}
 #ring{width:100%;display:block}
 .track{display:grid;grid-template-columns:minmax(100px,25%) minmax(0,1fr);align-items:center;gap:4px 10px;margin:7px 0}
 .track small{grid-column:1/-1;overflow-wrap:anywhere}
 #reference{overflow-wrap:anywhere}
 .slots{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:2px}
 .slot,.track b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.slot{text-align:center;padding:5px 1px;background:#dce5eb;border-radius:3px}
+.slot{text-align:center;padding:5px 1px;background:#eee}
 .slot.focus{color:white;background:var(--active);font-weight:600}
 nav{margin:15px 0 10px}
 input{width:200px}#counts{margin-left:auto}
@@ -39,12 +39,12 @@ details{padding:11px 0;border-top:1px solid var(--line);margin-top:12px}
 summary{font-weight:550}#provenance{white-space:pre-line;overflow-wrap:anywhere;font-size:13px}
 #bar{height:10px;margin:9px 0 2px}.ticks{display:flex;justify-content:space-between;margin-bottom:10px}
 #legend{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
-#limits:not(:empty){margin:10px 0;padding:9px;background:#fff6dd;border-radius:6px}
+#limits:not(:empty){margin:10px 0;padding:9px;border-left:3px solid black;background:#f6f6f6}
 #offList{padding:8px 0;overflow-wrap:anywhere}
 #offList button{display:block;text-align:left;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0}
-#offList button[aria-pressed=true]{background:#d7f3ee}
+#offList button[aria-pressed=true]{background:#eee}
 #offList span{display:block;color:var(--sub);font-size:13px}
-footer{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+#notes{margin-top:8px;max-width:100ch}
 table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed}
 th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;text-align:left}
 @media(max-width:790px){body{padding:14px}main{display:block}aside{border:none;padding:16px 0 0}
@@ -53,9 +53,11 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 .slot:nth-child(-n+2),.slot:nth-child(n+8){display:none}.slot{font-size:11px}}
 @media(pointer:coarse){button,select,input{min-height:44px}}
 </style>
-<header><h1>KOVAR &nbsp; / &nbsp; Distal associations</h1>
-<div class="row"><a class="link" href="paper.svg" download>Six-panel SVG</a>
-<button id="save">Current map PNG</button></div></header>
+<header><h1>KOVAR · Distal associations</h1>
+<div class="row"><a class="link" href="paper.svg" download>Paper SVG</a>
+<a class="link" href="paper_layers.svg" download>Supplement SVG</a>
+<a class="link" href="paper_caption.txt" download>Caption</a>
+<button id="save">Map PNG</button></div></header>
 <section id="overview" aria-label="Linked genomic positions">
 <svg id="ring" viewBox="0 0 140 140" role="img" aria-label="Reference assembly with contig breaks"></svg>
 <div><small id="reference"></small>
@@ -96,7 +98,7 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 </main>
 <details id="families"><summary>Family pairs and distinct tests</summary>
 <div id="familyBody"></div></details>
-<footer id="notes"></footer>
+<details><summary>Help and interpretation</summary><div class="muted" id="notes"></div></details>
 <script>
 "use strict";
 const data=/*PROFILE_DATA*/;
@@ -106,12 +108,10 @@ const fmt=n=>n.toLocaleString("en-US"), signed=b=>(b>0?"+":"")+Number(b.toPrecis
 const cut=m.segments, axis=m.length_bp, all=[...m.rows,...m.columns];
 const projected=Boolean(m.preview_sha256);
 const symbol=p=>p.method==="near"?"▲ ":p.inferred?"○ ":"";
-const markKey=projected?"Peak endpoints · ○ Between two anchors · ▲ At one anchor":
-  "Open circles mark inferred interval midpoints.";
 const sourceKey=projected?"DBG cleaner · "+fmt(axis)+" bp":"Sample assembly · "+fmt(cut.length+1)+" contig"+(cut.length?"s":"");
 const plot=$("plot"), base=document.createElement("canvas");
 const colour=m.palette, labels={carriage:"Carriage",profile:"Profile",snp:"SNP"};
-const fallback="#506473", ink="#193344", active="#007567";
+const fallback="#505050", ink="#111", active="#111";
 const toRGB=hex=>hex.slice(1).match(/../g).map(x=>parseInt(x,16));
 const palette=colour.map(toRGB);
 function paint(beta){
@@ -152,10 +152,12 @@ $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
 put("reference",m.reference+" · "+sourceKey+(projected?
   " · "+fmt(m.methods.exact||0)+" exact · ○ "+fmt(m.methods.between||0)+" between anchors · ▲ "+fmt(m.methods.near||0)+" one-sided":
   " · ○ inferred interval midpoint"));
-put("notes","Only successful distal refits are shown. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
+put("notes","The map shows the strongest successful distal refit per cell and sign. Opposite signs in one cell use semicircles. Blank space indicates no displayed estimate. "+
+  (cut.length?"Dashed lines separate contigs. ":"")+
+  "Several labels can represent one test. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
   "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
-  (projected?"The axes and ring follow the DBG cleaner chromosome. A filled dot marks an exact match. An open circle marks an estimate between flanks. A triangle uses the anchor position only. Neighbours follow display order. ":
-  "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. An open marker denotes an inferred position. ")+
+  (projected?"The axes and ring follow the DBG cleaner chromosome. On the locator ring a filled dot marks an exact match. An open circle marks an estimate between flanks. A triangle uses the anchor position only. Neighbours follow display order. ":
+  "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. On the locator ring an open marker denotes an inferred position. ")+
   "Local coordinates are one-based. ↷ crosses a circular origin. "+
   fmt(m.unplaced_loci)+" loci lack a unique position. Failed effect labels in view: "+fmt(m.failed)+
   " mapped, "+fmt(m.failed_unplaced)+" unplaced.");
@@ -197,7 +199,7 @@ function ringBase(){
     const a=stops[i-1],b=stops[i],gap=projected?0:Math.min(.14*(b-a),axis*.005);
     paths+="M"+point(a+gap,49)+"A49 49 0 "+(b-a-2*gap>axis/2?1:0)+" 1 "+point(b-gap,49);
   }
-  return '<path d="'+paths+'" fill="none" stroke="#9db1c1" stroke-width="7"/>';
+  return '<path d="'+paths+'" fill="none" stroke="#bcbcbc" stroke-width="7"/>';
 }
 const ring=ringBase();
 function locationAt(x,y){
@@ -207,11 +209,12 @@ function locationAt(x,y){
   if(x>=0&&y>=0)markers='<path d="M'+point(center(x),49)+' Q70 70 '+point(center(y),49)+'" stroke="'+active+'" fill="none" stroke-width="2"/>';
   for(const [name,r] of [["X",x],["Y",y]]){
     if(!(r>=0))continue;
-    const [cx,cy]=point(center(r),49),[tx,ty]=point(center(r),name==="X"?63:34);
+    const close=x>=0&&y>=0&&Math.abs(center(x)-center(y))<axis*.05;
+    const [cx,cy]=point(center(r),49),[tx,ty]=point(center(r),close&&name==="Y"?34:63);
     markers+=order[r].method==="near"?
       '<path d="M'+cx+' '+(cy-6)+'l6 11h-12z" fill="'+active+'" stroke="white"/>':
       '<circle cx="'+cx+'" cy="'+cy+'" r="4.5" stroke="'+active+'" stroke-width="2" fill="'+(order[r].inferred?"white":active)+'"/>';
-    markers+='<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" fill="'+active+'">'+name+'</text>';
+    markers+='<text x="'+tx+'" y="'+(ty+4)+'" text-anchor="middle" font-weight="700" font-size="13" stroke="white" stroke-width="3" paint-order="stroke" fill="'+active+'">'+name+'</text>';
   }
   $("ring").innerHTML=ring+markers;
 }
@@ -228,8 +231,8 @@ function describe(p){
   $("pair").replaceChildren(element("div",short(a)),element("div","×","muted"),element("div",short(b)));
   put("effect","β "+signed(beta));
   $("effect").style.color=colour[beta<0?0:2];
-  put("gap","Min. gap "+fmt(gap)+" bp");
-  put("joint","Joint N = "+fmt(n));
+  put("gap","Minimum gap "+fmt(gap)+" bp");
+  put("joint","n = "+fmt(n));
   put("index",fmt(p.index+1)+" of "+fmt(items.length));
   const peers=cells.get(p.key);
   put("cell",peers?.length>1?"In this cell · "+(p.local+1)+" of "+fmt(peers.length):"");
@@ -283,9 +286,7 @@ function build(){
   put("limits",partial?(off?"First "+fmt(data.off.length)+" unplaced labels embedded. Download the full list below.":
     "Peak-only view. Counts include all labels behind the visible peaks. Search, zoom and details cover the strongest fit per layer, cell and sign. Increase --detail-limit for every pair."):
     "");
-  put("key",(r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β. ":"Red +β · Blue −β. ")+
-    "Largest |β| per sign in each cell. "+(cut.length?"Dashed lines separate contigs. ":"")+
-    "Blank cells have no displayed estimate. Top and right margins · "+markKey);
+  put("key",r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β":"Red +β · Blue −β");
   $("families").hidden=partial||!items.length;
   if($("families").open&&!$("families").hidden)families();
   describe(selected);
@@ -319,9 +320,14 @@ function families(){
   $("familyBody").replaceChildren(table);
 }
 $("families").ontoggle=()=>{if($("families").open)families()};
+function pointXY(p){
+  const [r0,r1,c0,c1]=bounds;
+  return [edge+side*(p.x+.5-c0)/(c1-c0),edge+side*(p.y+.5-r0)/(r1-r0)];
+}
+const visible=new Map();
 function draw(){
   if(off||!plot.clientWidth)return;
-  size=plot.clientWidth;edge=size<420?65:82;side=size-edge-32;
+  size=plot.clientWidth;edge=size<420?65:74;side=size-edge-30;
   const scale=Math.max(2,window.devicePixelRatio||1);
   plot.width=plot.height=base.width=base.height=Math.round(size*scale);
   const c=base.getContext("2d");
@@ -329,26 +335,32 @@ function draw(){
   c.fillStyle="white";c.fillRect(0,0,size,size);
   c.fillStyle=colour[1];c.fillRect(edge,edge,side,side);
   const [r0,r1,c0,c1]=bounds;
-  c.strokeStyle="#ccd7df";c.lineWidth=1;
+  c.strokeStyle="#ccc";c.lineWidth=1;
   if(r0===c0&&r1===c1){
     c.beginPath();c.moveTo(edge,edge);c.lineTo(edge+side,edge+side);c.stroke();
   }
   function axisMarks(lo,hi,vertical){
     c.save();
-    c.fillStyle=fallback;c.font="12px system-ui";c.textAlign="center";
+    c.fillStyle=fallback;c.font="12px Arial";c.textAlign="center";
     if(vertical){c.translate(14,edge+side/2);c.rotate(-Math.PI/2);c.fillText("Y · Reference position (Mb)",0,0)}
     else c.fillText("X · Reference position (Mb)",edge+side/2,17);
     c.restore();
     if(!axis)return;
-    c.fillStyle=fallback;c.font=(size<420?"10":"12")+"px system-ui";
+    c.fillStyle=fallback;c.font=(size<420?"10":"12")+"px Arial";
     c.textAlign=vertical?"right":"center";c.textBaseline="middle";
-    const steps=Math.min(hi-lo,Math.max(1,Math.floor(side/85)));
-    const digits=Math.min(6,Math.max(2,Math.ceil(Math.log10(1e6*steps/(hi-lo)))));
-    for(let i=0;i<=steps;i++){
-      const bp=lo+i*(hi-lo)/steps,pos=edge+side*i/steps;
-      c.fillText((bp/1e6).toFixed(digits),vertical?edge-5:pos,vertical?pos:edge-12);
+    const target=Math.max(1,(hi-lo)/Math.max(1,Math.floor(side/75)));
+    const unit=10**Math.floor(Math.log10(target));
+    const step=[1,2,5,10].find(k=>k*unit>=target)*unit;
+    const digits=Math.max(1,6-Math.floor(Math.log10(step)));
+    c.strokeStyle=ink;c.beginPath();
+    for(let bp=Math.ceil(lo/step)*step;bp<=hi;bp+=step){
+      const pos=edge+side*(bp-lo)/(hi-lo);
+      c.fillText((bp/1e6).toFixed(digits),vertical?edge-7:pos,vertical?pos:edge-12);
+      c.moveTo(vertical?edge:pos,vertical?pos:edge);
+      c.lineTo(vertical?edge-4:pos,vertical?pos:edge-4);
     }
-    c.strokeStyle="#a6b8c7";c.setLineDash([4,4]);c.beginPath();
+    c.stroke();
+    c.strokeStyle="#aaa";c.setLineDash([4,4]);c.beginPath();
     const breaks=cut.filter(t=>t>lo&&t<hi);
     const length=breaks.length>12?12:side;
     for(const t of breaks){
@@ -359,37 +371,21 @@ function draw(){
     c.stroke();c.setLineDash([]);
   }
   axisMarks(r0,r1,true);axisMarks(c0,c1,false);
-  const dx=side/cols,dy=side/rows;
-  const xMarks=new Set(),yMarks=new Set();
-  for(const group of cells.values()){
+  c.strokeStyle="#aaa";c.strokeRect(edge,edge,side,side);
+  visible.clear();
+  for(const [key,group] of cells){
     const p=group[0],other=group.find(t=>(t.beta<0)!==(p.beta<0));
-    for(const fit of [p,other]){
-      if(fit&&order[fit.xr].inferred)xMarks.add(fit.xr);
-      if(fit&&order[fit.yr].inferred)yMarks.add(fit.yr);
-    }
-    const x=edge+p.j*dx,y=edge+p.i*dy;
-    const w=dx>6?dx-.75:dx,h=dy>6?dy-.75:dy;
-    c.fillStyle=paint(p.beta);c.fillRect(x,y,w,h);
-    if(other){
-      c.fillStyle=paint(other.beta);c.beginPath();c.moveTo(x,y);
-      c.lineTo(other.beta<0?x:x+w,other.beta<0?y+h:y);
-      c.lineTo(x+w,y+h);c.fill();
-    }
+    visible.set(key,other?[p,other]:[p]);
   }
-  function mark(rank,vertical){
-    const p=order[rank],bp=p.offset+p.bp-.5;
-    const x=vertical?edge+side+4:edge+side*(bp-c0)/(c1-c0);
-    const y=vertical?edge+side*(bp-r0)/(r1-r0):edge-3.5;
-    c.beginPath();
-    if(p.method==="near"){
-      c.moveTo(x,y-3);c.lineTo(x+3,y+2);c.lineTo(x-3,y+2);c.closePath();c.fill();
-    }else{
-      c.arc(x,y,2.1,0,Math.PI*2);c.stroke();
-    }
+  // Items are sorted by decreasing |β|. Paint the strongest peaks last.
+  for(let i=items.length-1;i>=0;i--){
+    const p=items[i],peaks=visible.get(p.key);
+    if(!peaks.includes(p))continue;
+    const [x,y]=pointXY(p),start=p.beta<0?Math.PI/4:-3*Math.PI/4;
+    c.fillStyle=paint(p.beta);c.beginPath();
+    c.arc(x,y,3.4,start,start+(peaks.length===2?Math.PI:2*Math.PI));
+    c.closePath();c.fill();
   }
-  c.fillStyle=c.strokeStyle=ink;
-  for(const rank of xMarks)mark(rank,false);
-  for(const rank of yMarks)mark(rank,true);
   overlay();
 }
 function overlay(){
@@ -398,14 +394,14 @@ function overlay(){
   c.scale(plot.width/size,plot.height/size);
   const p=preview||selected;
   if(p){
-    const dx=side/cols,dy=side/rows,x=edge+dx*(p.j+.5),y=edge+dy*(p.i+.5);
+    const [x,y]=pointXY(p);
     c.strokeStyle=active;c.setLineDash([3,3]);c.beginPath();
     c.moveTo(edge,y);c.lineTo(edge+side,y);c.moveTo(x,edge);c.lineTo(x,edge+side);c.stroke();
     c.setLineDash([]);c.strokeStyle=ink;c.lineWidth=1.8;
-    const w=Math.max(8,dx+3),h=Math.max(8,dy+3);c.strokeRect(x-w/2,y-h/2,w,h);
+    c.strokeRect(x-5.5,y-5.5,11,11);
   }
   if(drag){
-    c.fillStyle="rgba(0,117,103,.15)";c.strokeStyle=active;
+    c.fillStyle="rgba(0,0,0,.10)";c.strokeStyle=active;
     c.fillRect(drag.x,drag.y,drag.u-drag.x,drag.v-drag.y);
     c.strokeRect(drag.x,drag.y,drag.u-drag.x,drag.v-drag.y);
   }
@@ -423,17 +419,18 @@ function hit(x,y){
   if(x<edge||y<edge||x>=edge+side||y>=edge+side)return;
   const row=(y-edge)*rows/side,col=(x-edge)*cols/side;
   const i=Math.floor(row),j=Math.floor(col);
-  const direct=cells.get(i*cols+j);
-  if(direct)return direct.find(p=>(p.beta<0)===(row-i>col-j))||direct[0];
-  // Snap to the nearest occupied cell when loci are smaller than a pointer.
   const dx=side/cols,dy=side/rows;
   let best=7,near;
   for(let a=Math.max(0,i-Math.ceil(7/dy));a<=Math.min(rows-1,i+Math.ceil(7/dy));a++){
     for(let b=Math.max(0,j-Math.ceil(7/dx));b<=Math.min(cols-1,j+Math.ceil(7/dx));b++){
-      const group=cells.get(a*cols+b);
-      if(!group)continue;
-      const distance=Math.hypot((a+.5-row)*dy,(b+.5-col)*dx);
-      if(distance<best){best=distance;near=group[0]}
+      const peaks=visible.get(a*cols+b);
+      if(!peaks)continue;
+      for(const p of peaks){
+        const [px,py]=pointXY(p),distance=Math.hypot(px-x,py-y);
+        if(distance<best||(distance===best&&peaks.length===2&&(p.beta<0)===(y-py>x-px))){
+          best=distance;near=p;
+        }
+      }
     }
   }
   return near;
@@ -495,7 +492,7 @@ $("save").onclick=()=>{
   colour.forEach((rgb,i)=>bar.addColorStop(i/2,rgb));
   c.fillStyle=bar;c.fillRect(72,y+25,200,14);
   c.fillStyle=ink;c.fillText("≤−4",20,y+40);c.fillText("≥+4",285,y+40);
-  c.fillText("Top and right margins · "+markKey,20,y+78,image.width-40);
+  c.fillText($("key").textContent,20,y+78,image.width-40);
   c.fillText(sourceKey+(cut.length?" · Dashed lines separate contigs.":""),20,y+105,image.width-40);
   const link=element("a");link.download="kovar-map.png";link.href=image.toDataURL();link.click();
 };

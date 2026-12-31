@@ -26,8 +26,9 @@ kovar-visualise --input cleaner-run --results results --out view
 ```
 
 Use either the run directory or its `graph/` child. Open `view/matrix.html`
-for the interactive reference map and `view/paper.svg` for the six-panel
-vector figure. Both use Mb and mark inferred positions. Tool 2 reads the
+for the interactive reference map and `view/paper.svg` for the three-panel
+figure. `view/paper_layers.svg` separates the six feature combinations.
+`view/paper_caption.txt` reports the cutoffs and placement counts. Tool 2 reads the
 DBG cleaner 0.5 chromosome projection in `overview.html` when present.
 Otherwise it selects a graph sample. Override with `--reference SAMPLE_ID`
 or require a projected HTML file with `--reference-preview PATH`.

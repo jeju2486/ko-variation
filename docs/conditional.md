@@ -329,24 +329,33 @@ Hover to preview a fitted pair on the ring and both neighbourhoods. Click
 to pin it, then click the same cell to cycle through its associations.
 The arrows step through the selection. Expand the details for the original
 predictor and response, alignment columns, source alleles and test ID.
-Joint N counts samples used in the fit. The displayed gap is the minimum
-parent CDS gap defined above. The PNG button saves the current map.
+The sample count n refers to the isolates used in the fit. The displayed gap
+is the minimum parent CDS gap defined above. Map PNG saves the current map.
+Expand Help and interpretation for placement symbols and missing data.
 
-**Paper figure.** `view/paper.svg` contains six panels with editable vector
-text and a shared scale. It uses the original command's region and resolution,
-independent of browser filters. Gene denotes carriage and profile denotes
-an observed combination of retained sites. In the full map, positive
-coefficients occupy the upper triangle and negative coefficients the lower.
-The axes encode position, not model direction. A cell shows the largest
-absolute fitted β for each sign. Both signs can share a coarse cell and
-are drawn as separate triangles. Colours saturate at ±4. Exact coefficients
-remain available in the results. Blank cells have no displayed estimate.
-Panels can differ in callable samples and can share tests.
+**Paper figures.** `view/paper.svg` compares gene carriage with carriage (A),
+carriage with a within-gene variant (B), and variants at different loci (C).
+Both orientations of a carriage–variant pair appear in B. Variants include
+SNP patterns and allele profiles defined by retained sites. The supplement
+`view/paper_layers.svg` separates all six feature combinations. The two SVGs
+use editable text and the region and resolution specified at export.
+Browser filters affect only the interactive map and its PNG.
 
-**Chromosome coordinates.** Both axes, the linked ring and all six panels
+Each panel selects the largest absolute fitted β per cell and sign and
+plots it at the corresponding locus coordinates. Dot diameter stays at
+0.76 mm at the exported width of 180 mm, independent of bin count. Marks
+may overlap. Opposite signs in a cell use semicircles. For the same range
+on both axes, positive coefficients occupy the upper triangle and negative
+coefficients the lower. Axis order encodes position. Colours saturate at ±4.
+Blank space indicates no displayed estimate. Panels can differ in callable
+samples and share tests. `view/paper_caption.txt` reports cutoffs, plotted
+peaks, distinct peak tests and omitted labels.
+
+**Chromosome coordinates.** Both axes, the linked ring and both SVGs
 use the same chromosome and length. Carriage, SNP and profile labels inherit
 the parent locus position. The ring follows DBG cleaner's orientation and
-origin. Markers in the top and right margins describe displayed peak endpoints.
+origin. The ring and neighbourhood tracks identify estimated positions.
+Regional SVGs outline pairs with at least one estimated position.
 
 - Exact matches use the CDS centre and a filled ring marker.
 - An open circle marks DBG cleaner's interpolated position between two
@@ -370,8 +379,7 @@ not establish physical adjacency, and the ring does not imply circularity.
   The junction must have support from at least two isolates and a strict
   majority at both anchor ends. An explicitly circular contig permits an
   interval across its origin. Alternative loci can share a display point.
-- Open circles above and to the right of each matrix mark inferred positions of
-  displayed peaks. The interactive view uses an open ring marker
+- The interactive view uses an open ring marker
   and shows the bounding interval. No inferred position enters the fitted
   association or the minimum gap calculation.
 - Multiple reference copies, conflicting intervals and unsupported placements

@@ -36,6 +36,11 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   them. The legacy unitig workflow retains its historical numbering.
   The runner's read-only `--progress` reports committed conditional work
   including null fits per response. No matched 0.9.6 timing is available.
+- Tool 2 groups carriage and within-gene variants into three panels in
+  `paper.svg`. The six feature combinations remain in `paper_layers.svg`
+  and the interactive filters. Each panel shows the strongest fitted
+  coefficient per cell and sign. `paper_caption.txt` reports placement,
+  omissions and cutoffs. These are display choices only.
 - Option C Tool 2 uses the DBG cleaner 0.5 chromosome projection from
   `overview.html` or `DBG_PREVIEW` for both Mb axes, the ring and paper SVG.
   Preserve exact, between-anchor and one-sided placements separately.

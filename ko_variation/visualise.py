@@ -18,7 +18,8 @@ from .discovery_store import digest, write_gzip, atomic_json
 
 VIEW_FILES = {"matrix.html", "bins.tsv.gz", "regions.tsv.gz", "visualisation.json"}
 VIEW_FILES.update({name + ".partial" for name in VIEW_FILES})
-PROFILE_FILES = ("paper.svg", "locus_order.tsv.gz", "unplaced.tsv.gz")
+PROFILE_FILES = ("paper.svg", "paper_layers.svg", "paper_caption.txt",
+                 "locus_order.tsv.gz", "unplaced.tsv.gz")
 PROFILE_PRODUCTS = VIEW_FILES.union(PROFILE_FILES, (name+".partial" for name in PROFILE_FILES))
 
 
@@ -230,6 +231,7 @@ def render(args, n, summary, annotations, features=None):
     if features is not None:
         meta.update(conditional=True, features=summary["features_digest"])
     if view:
+        meta.update(threshold=summary.get("threshold"), bonferroni_tests=summary.get("bonferroni_tests"))
         view.write(meta)
         atomic_json(args.out/"visualisation.json", meta)
         if not args.refresh:
@@ -259,6 +261,9 @@ def refresh_profiles(args, summary, features):
         info = read_json(previous) if previous.is_file() else {}
         if not info.get("profiles"):
             raise ValueError(f"Refusing to replace an unrecognised view in {out}")
+        for name in ("paper_layers.svg", "paper_caption.txt"):
+            if (out/name).exists() and name not in info.get("paper_files", []):
+                raise ValueError(f"Refusing to replace an unrelated file: {out/name}")
         if not (info.get("consensus_order") or info.get("reference")) and any((out/name).exists() for name in PROFILE_FILES):
             raise ValueError(f"Refusing to overwrite unrelated files in {out}")
     with TemporaryDirectory(dir=out) as tmp:

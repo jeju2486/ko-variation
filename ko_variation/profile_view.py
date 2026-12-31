@@ -17,7 +17,8 @@ KINDS = ("carriage", "snp", "profile")
 KIND_PAIRS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
 LAYERS = ("Gene × gene", "SNP × SNP", "Profile × profile",
           "Gene × SNP", "Gene × profile", "SNP × profile")
-PALETTE = ("#185ca1", "#f2f5f7", "#bf382b")
+PANELS = ("Gene × gene", "Gene × variant", "Variant × variant")
+PALETTE = ("#135699", "#ffffff", "#bc261f")
 
 
 class Pair(NamedTuple):
@@ -137,7 +138,8 @@ class ProfileMap:
                     inferred_loci=sum(p.inferred for p in self.positions.values()),
                     unplaced_loci=len(self.families)-len(order), unplaced=self.unplaced,
                     failed_unplaced=self.failed_off_axis, details=full, layers=LAYERS,
-                    scale=4, palette=PALETTE, segments=cuts)
+                    scale=4, palette=PALETTE, segments=cuts,
+                    paper_files=["paper.svg", "paper_layers.svg", "paper_caption.txt"])
         data = dict(meta=meta, order=order, features=features, pairs=pairs,
                     weights=None if full else list(self.counts.values()), off=self.off_axis)
         template = files("ko_variation").joinpath("templates/profile_matrix.html").read_text(encoding="utf8")
@@ -147,7 +149,17 @@ class ProfileMap:
             for part in json.JSONEncoder(separators=(",", ":"), allow_nan=False).iterencode(data):
                 stream.write(part.replace("<", r"\u003c"))
             stream.write(after)
-        paper(self.out/"paper.svg", meta, self.peaks, features, order)
+        # A max over per-layer peaks is also the max over all their original labels.
+        merged = {}
+        for (layer, i, j, negative), pair in self.peaks.items():
+            panel = sum(kind != 0 for kind in KIND_PAIRS[layer])
+            key = (panel, i, j, negative)
+            old = merged.get(key)
+            if old is None or abs(pair.beta) > abs(old.beta) or (pair.beta == old.beta and pair[:2] < old[:2]):
+                merged[key] = pair
+        paper(self.out/"paper.svg", meta, merged, features, order, PANELS)
+        paper(self.out/"paper_layers.svg", meta, self.peaks, features, order, LAYERS)
+        caption(self.out/"paper_caption.txt", meta, merged)
 
 
 def _colour(level):
@@ -158,108 +170,147 @@ def _colour(level):
     return "#" + "".join(f"{channel(i):02x}" for i in (1, 3, 5))
 
 
-def paper(path, meta, peaks, features, order):
-    """A double-column SVG with editable text and one signed scale for all panels."""
-    w, h = meta["width"], meta["height"]
+def caption(path, meta, peaks):
+    """Keep methods and cohort-specific denominators outside the figure."""
+    counts = meta["methods"]
+    if meta["preview_sha256"]:
+        placement = (f'DBG cleaner placed {counts["exact"]:,} loci by exact match, '
+                     f'{counts["between"]:,} between two anchors and {counts["near"]:,} at one anchor.')
+    else:
+        placement = (f'{counts["reference"]:,} loci use observed CDS centres and '
+                     f'{counts["midpoint"]:,} use inferred interval midpoints. '
+                     'Contigs follow decreasing length.')
+    threshold = ""
+    if meta.get("threshold") is not None and meta.get("bonferroni_tests"):
+        threshold = (f' The Bonferroni threshold was {meta["threshold"]:.6g} across '
+                     f'{meta["bonferroni_tests"]:,} cross-locus label pairs.')
+    path.write_text(
+        f'Distal associations mapped to {meta["reference"]} ({meta["length_bp"]:,} bp). '
+        'A compares gene carriage, B compares carriage with within-gene variants, and C compares '
+        'variants at different loci. Variants include SNP patterns and allele profiles defined '
+        'by retained sites. Variant comparisons use isolates callable at the relevant loci. '
+        'The supplementary panels separate the six feature combinations.\n\n'
+        'Colour shows the signed phylogeny-adjusted log-odds coefficient, saturated at ±4. '
+        'Positive pairs place the earlier coordinate on the vertical axis and negative pairs '
+        'place it on the horizontal axis. The axes do not indicate model direction. '
+        f'Each panel retains the largest absolute coefficient per sign in each cell of a '
+        f'{meta["height"]} × {meta["width"]} grid. Points use the selected locus positions. '
+        'Opposite signs in the same cell use semicircles. Marks can overlap. '
+        'In regional figures, an outline marks a pair with at least one estimated position. '
+        f'The main figure represents {meta["fits"]:,} fitted labels with {len(peaks):,} peaks '
+        f'from {len({p.test for p in peaks.values()}):,} distinct peak tests. '
+        'Several labels or panels may represent the same test. Blank space indicates no displayed estimate.'
+        f'{threshold}\n\n'
+        f'{placement} {meta["unplaced_loci"]:,} loci have no unique position. '
+        f'{meta["unplaced"]:,} fitted labels with unplaced endpoints are listed separately. '
+        f'Failed refits include {meta["failed"]:,} mapped in this window and '
+        f'{meta["failed_unplaced"]:,} unplaced. The minimum observed gap between parent coding '
+        f'sequences across co-positive samples must exceed {meta["distal_bp"]:,} bp. '
+        'The reference positions are for display only.\n', encoding="utf8")
+
+
+def paper(path, meta, peaks, features, order, titles):
+    """Render at 180 mm with fixed 0.76 mm dots, independent of the bin count."""
     rows, cols = meta["rows"], meta["columns"]
-    size = 138
+    # Leave room for the additional decimal places in close-up windows.
+    def precision(span):
+        return min(6, max(1, math.ceil(math.log10(6e6/(span[1]-span[0])))))
+
+    extra = 4 * max(0, precision(rows)-3)
+    size, stride = 144-extra, 173
+    bottom = 25 + size + (len(titles)//3-1)*182
+    height = bottom + 71
+    regional = any(tuple(a) != (0, meta["length_bp"]) for a in (rows, cols))
+    panels = [[] for _ in titles]
+    for key, pair in peaks.items():
+        panels[key[0]].append((key, pair))
+
     with path.open("w", encoding="utf8") as stream:
         def emit(line):
             stream.write(line+"\n")
 
         def text(x, y, value, size=8, anchor="start", weight=400):
             emit(f'<text x="{x:g}" y="{y:g}" font-size="{size}" text-anchor="{anchor}" '
-                 f'font-weight="{weight}">{value}</text>')
+                 f'font-weight="{weight}">{escape(str(value))}</text>')
 
-        def axis(span, vertical, inferred):
+        def position(bp, span):
+            return size*(bp-span[0])/(span[1]-span[0])
+
+        def axis(span, vertical):
             n = span[1]-span[0]
-            digits = min(6, max(2, math.ceil(math.log10(4e6/n))))
-            steps = min(n, 2 if digits > 3 else 4)
-            for i in range(steps+1):
-                pos = size*i/steps
-                tick = f"{(span[0]+n*i/steps)/1e6:.{digits}f}"
+            digits = precision(span)
+            target = n/(3 if digits > 3 and not vertical else 6)
+            unit = 10**max(0, math.floor(math.log10(target)))
+            step = next(k*unit for k in (1, 2, 5, 10) if k*unit >= target)
+            for bp in range(-(-span[0]//step)*step, span[1]+1, step):
+                pos = position(bp, span)
+                tick = f"{bp/1e6:.{digits}f}"
                 if vertical:
-                    text(-3, pos+2.4, tick, 6 if digits > 3 else 7, "end")
+                    text(-5, pos+2.4, tick, 7 if digits <= 3 else 6, "end")
+                    d = f"M0 {pos:g}h-3"
                 else:
-                    text(pos, size+10, tick, 6 if digits > 3 else 7, "middle")
+                    text(pos, size+12, tick, 7 if digits <= 3 else 6, "middle")
+                    d = f"M{pos:g} {size}v3"
+                emit(f'<path d="{d}" stroke="black" stroke-width=".6"/>')
             cuts = [t for t in meta["segments"] if span[0] < t < span[1]]
             length = size if len(cuts) <= 12 else 6
             for cut in cuts:
-                pos = size*(cut-span[0])/n
+                pos = position(cut, span)
                 d = f"M0 {pos:g}h{length}" if vertical else f"M{pos:g} {size}v-{length}"
-                emit(f'<path d="{d}" stroke="#9eacb8" stroke-width=".4" stroke-dasharray="2 2"/>')
-            for bp, method in sorted(inferred):
-                pos = size*(bp+.5-span[0])/n
-                x, y = (size+2.7, pos) if vertical else (pos, -2.7)
-                if method == "near":
-                    emit(f'<path d="M{x:g} {y-2:g}l2 3.5h-4z"/>')
-                else:
-                    emit(f'<circle cx="{x:g}" cy="{y:g}" r="1.5" fill="white" '
-                         'stroke="#193344" stroke-width=".7"/>')
+                emit(f'<path d="{d}" stroke="#999" stroke-width=".4" stroke-dasharray="2 2"/>')
 
-        emit('<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="148mm" '
-             'viewBox="0 0 540 444" font-family="Arial, sans-serif" fill="#193344">')
-        emit('<title>Distal associations by feature type and reference position</title>')
-        emit('<rect width="540" height="444" fill="white"/>')
-        panels = [{} for _ in LAYERS]
-        marks = [(set(), set()) for _ in LAYERS]
-        for (layer, i, j, negative), pair in peaks.items():
-            level = min(100, max(1, round(100*abs(pair.beta)/meta["scale"])))
-            panels[layer].setdefault(-level if negative else level, []).append((i, j))
-            endpoints = sorted((features[u] for u in pair[:2]), key=lambda f: f["rank"], reverse=negative)
-            for ticks, f in zip(marks[layer], endpoints):
-                placement = order[f["rank"]]
-                if placement["inferred"]:
-                    ticks.add((f["coordinate"], placement["method"]))
-        for index, name in enumerate(LAYERS):
-            emit(f'<g transform="translate({44+167*(index%3)} {22+175*(index//3)})">')
-            text(-2, -7, chr(65+index), 11, weight=700)
-            text(12, -7, name, 9, weight=700)
-            emit(f'<rect width="{size}" height="{size}" fill="{PALETTE[1]}"/>')
+        emit(f'<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="{height/3:g}mm" '
+             f'viewBox="0 0 540 {height}" font-family="Arial, sans-serif" fill="#111">')
+        emit('<title>Distal associations by reference position</title>')
+        emit(f'<rect width="540" height="{height}" fill="white"/>')
+        for index, title in enumerate(titles):
+            emit(f'<g transform="translate({38+extra+stride*(index%3)} {25+182*(index//3)})">')
+            text(-1, -10, chr(65+index), 11, weight=700)
+            text(13, -10, title, 9.5, weight=700)
+            emit(f'<rect width="{size}" height="{size}" fill="white" stroke="#aaa" stroke-width=".45"/>')
             if rows == cols:
-                emit(f'<path d="M0 0L{size} {size}" stroke="#cdd6dd" stroke-width=".8"/>')
-            axis(rows, True, marks[index][0])
-            axis(cols, False, marks[index][1])
-            emit(f'<g transform="scale({size/w:.10g} {size/h:.10g})">')
-            for level, cells in panels[index].items():
-                emit(f'<path fill="{_colour(level)}" d="')
-                for i, j in cells:
-                    dual = (index, i, j, level >= 0) in peaks
-                    shape = ("v1h1z" if level < 0 else "h1v1z") if dual else "h1v1h-1z"
-                    stream.write(f"M{j} {i}{shape}")
-                emit('"/>')
-            emit('</g></g>')
-        emit('<g transform="translate(11 178) rotate(-90)">')
-        text(0, 0, "Reference position (Mb)", 9, "middle", 700)
+                emit(f'<path d="M0 0L{size} {size}" stroke="#bbb" stroke-width=".55"/>')
+            axis(rows, True)
+            axis(cols, False)
+            # Draw strong peaks last. Batch equal colours into compact vector paths.
+            paths = {}
+            for (_, i, j, neg), pair in panels[index]:
+                level = min(100, max(1, round(100*abs(pair.beta)/meta["scale"])))
+                a, b = sorted((features[u] for u in pair[:2]), key=lambda f: f["coordinate"], reverse=neg)
+                x = position(b["coordinate"]+.5, cols)
+                y = position(a["coordinate"]+.5, rows)
+                uncertain = regional and any(order[t["rank"]]["inferred"] for t in (a, b))
+                if (index, i, j, not neg) in peaks:
+                    d = f'M{x-.806:.3f} {y-.806:.3f}a1.14 1.14 0 0 {int(not neg)} 1.612 1.612Z'
+                else:
+                    d = f'M{x-1.14:.3f} {y:.3f}a1.14 1.14 0 1 1 2.28 0a1.14 1.14 0 1 1 -2.28 0Z'
+                paths.setdefault((level, neg, uncertain), []).append(d)
+            for (level, neg, uncertain), shapes in sorted(paths.items()):
+                outline = ' stroke="black" stroke-width=".4"' if uncertain else ''
+                emit(f'<path fill="{_colour(-level if neg else level)}"{outline} d="{"".join(shapes)}"/>')
+            emit('</g>')
+
+        emit(f'<g transform="translate(9 {(bottom+25)/2:g}) rotate(-90)">')
+        text(0, 0, "Reference position (Mb)", 8.5, "middle")
         emit('</g>')
-        text(280, 362, "Reference position (Mb)", 9, "middle", 700)
+        text(282, bottom+27, "Reference position (Mb)", 8.5, "middle")
         emit(f'<defs><linearGradient id="beta"><stop stop-color="{PALETTE[0]}"/>'
              f'<stop offset=".5" stop-color="{PALETTE[1]}"/><stop offset="1" '
              f'stop-color="{PALETTE[2]}"/></linearGradient></defs>')
-        text(34, 382, "Signed coefficient (β)", weight=700)
-        emit('<rect x="34" y="388" width="140" height="7" fill="url(#beta)"/>')
+        y = bottom+45
+        text(38, y+3, "β", 10, weight=700)
+        emit(f'<rect x="52" y="{y-3}" width="128" height="6" fill="url(#beta)"/>')
         for i, tick in enumerate(("≤−4", "−2", "0", "+2", "≥+4")):
-            text(34+35*i, 405, tick, 7, "middle")
+            text(52+32*i, y+13, tick, 7, "middle")
         if rows == cols:
-            text(201, 382, "Upper triangle    Positive β")
-            text(201, 395, "Lower triangle    Negative β")
+            text(211, y+1, "Upper triangle   +β", 8)
+            text(211, y+13, "Lower triangle   −β", 8)
         else:
-            text(201, 382, "Regional view")
-            text(201, 395, "Red  +β     Blue  −β")
+            text(211, y+1, "Red   +β     Blue   −β", 8)
+        if regional:
+            text(310, y+13, "Outline   Estimated position", 7.5)
         if meta["segments"]:
-            text(201, 408, "Dashed lines       Contig breaks")
-        text(367, 382, "Largest |β| per sign and cell", weight=700)
-        text(367, 395, f'Minimum gap &gt; {int(meta["distal_bp"]):,} bp')
-        text(367, 408, f'{meta["unplaced"]:,} unplaced labels excluded')
-        reference = escape(str(meta["reference"]))
-        if meta["preview_sha256"]:
-            counts = meta["methods"]
-            detail = (f'{meta["length_bp"]:,} bp   ·   {counts["exact"]:,} exact   ·   '
-                      f'{counts["between"]:,} between anchors   ·   {counts["near"]:,} one-sided')
-            legend = "Peak positions on top and right   ○ Between two anchors     ▲ At one anchor     Exact matches have no margin mark."
-        else:
-            detail = f'{len(meta["contigs"]):,} contig(s) in descending length order'
-            legend = "Open circles on top and right mark inferred interval midpoints. Blank cells have no displayed estimate."
-        text(34, 423, f'{meta["coordinate_source"]}   ·   {reference}   ·   {detail}', 7.5)
-        text(34, 435, legend, 7.5)
+            text(526, y+13, "Dashes   Contig break", 7.5, "end")
+        reference = meta["reference"]
+        text(526, y+1, reference if len(reference) <= 32 else reference[:31]+"…", 8, "end", 700)
         emit('</svg>')
