@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Fresh by default. --progress reads the running checkpoint without taking the run lock.
 set -euo pipefail
+export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
+if [[ ${1:-} == --benchmark ]]; then
+    shift
+    exec "${KOVAR_PYTHON:-python}" -m benchmarks.hierarchical "$@"
+fi
 species=
 mode=--fresh
 for arg in "$@"; do
@@ -26,7 +31,6 @@ case "$backend" in
     *) echo "NULL_BACKEND must be dense or tree" >&2; exit 2 ;;
 esac
 
-export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
 if [[ $mode == --progress ]]; then

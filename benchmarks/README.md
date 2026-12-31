@@ -1,5 +1,63 @@
 # Manuscript reproducibility and development
 
+## Conditional versus carriage-adjusted regression
+
+Install the tree extra once. The benchmark runs before any production
+input selection, output cleanup or checkpoint access.
+
+```sh
+python -m pip install -e '.[tree]'
+bash examples/run_kovar.sh --benchmark --samples 613 --panels 16 --out synthetic.tsv
+```
+
+Equivalent entry point: `python -m benchmarks.hierarchical`. Without arguments
+it uses 384 isolates, eight panels and seed 42. The TSV is optional and must
+be a new file. The benchmark requires Numba and runs with one BLAS thread.
+
+Each panel contains four prespecified variant–variant tests on a synthetic
+12-clade tree. Each pair has correlated gene carriage and independent Gaussian
+phylogenetic effects for each generated trait. Among B carriers the simulated
+log odds of the B variant include a carriage effect for A and a contrast
+between the target and alternative A variants. The scenarios are null,
+carriage only, positive variant effect and a negative variant effect with
+positive carriage effect. Each variant call has 2% independent missingness.
+All three scans require the same 5% feature MAF and at least 20 per cell
+among jointly callable carriers. Bonferroni uses all four planned tests
+per panel, including ineligible tests. This is a small synthetic family.
+
+- **Dense** and **tree** use the production conditional nulls on joint
+  carriers, followed by the same dense effect model.
+- **Hierarchical** includes callable B carriers lacking gene A. It excludes
+  unresolved A carriers and includes A carriage as a nuisance covariate in
+  both the dense null and alternative unless constant. The allele coefficient
+  compares target and alternative A carriers. There is no fourth category.
+
+Scan time includes subset preparation, null fitting and scoring after tree
+warm-up. Synthetic data generation, shared eligibility checks and per-pair
+dense effect refits are excluded. Every successfully scored pair is refitted
+to avoid selecting on significance when measuring beta recovery. Reported
+FP/TP denominators count successful null/signal scores. Signal MAE uses
+successful planted-effect refits. Failures and tree fallbacks are separate.
+This measures individual fits with distinct masks. It does not estimate
+whole-genome runtime, cache reuse across many predictors, distance filtering
+or genome-wide false-positive control.
+
+One local Windows run at 613 isolates, 16 panels, seed 42, after warm-up
+gave the following totals. All 64 pairs were eligible. There were no failed
+fits or tree fallbacks.
+
+| Method | Scan (s) | All effect refits (s) | False positives | True positives | Signal beta MAE |
+|---|---:|---:|---:|---:|---:|
+| Dense | 7.875 | 8.454 | 0/32 | 32/32 | 0.210 |
+| Tree | 1.140 | 8.620 | 0/32 | 32/32 | 0.210 |
+| Hierarchical | 14.244 | 14.062 | 0/32 | 32/32 | 0.215 |
+
+Maximum absolute p-value differences from dense were 3.47e-8 for tree
+and 0.188 for hierarchical. The same decisions on this panel do not imply
+interchangeable models. A smaller run (384 isolates, eight panels, seed 42)
+had 26 eligible pairs and all methods called one of 15 null pairs positive
+and detected 10 of 11 eligible planted effects.
+
 ## Unresolved carrier sensitivity
 
 Run from the development checkout. Omit the run path for the synthetic

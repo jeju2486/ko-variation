@@ -18,7 +18,10 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   Existing dense profiles keep revision 2. The separate experimental
   `NULL_BACKEND=tree` path uses 0.9.5 tree contrasts and complement reuse.
   Never combine nulls across sample sets. Inspect worker seconds and cache
-  counts with `--progress`. Conditional speedup and parity are unmeasured.
+  counts with `--progress`. The synthetic `--benchmark` compared 64 VV
+  pairs at 613 isolates. Tree and dense decisions matched and the tree
+  scan was 6.9x faster in that run. Carriage-adjusted regression was slower
+  and remains research-only. Production parity and timing remain unmeasured.
 - After DBG cleaner, Tool 1 calculates associations and Tool 2 visualises
   them. The legacy unitig workflow retains its historical numbering.
   The runner's read-only `--progress` reports committed conditional work
