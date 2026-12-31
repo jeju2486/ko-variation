@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh by default. --progress reads the running checkpoint without taking the run lock.
+# THREADS sets the number of worker processes. --re-run resumes, otherwise start fresh.
 set -euo pipefail
 export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 if [[ ${1:-} == --benchmark ]]; then
@@ -46,7 +46,7 @@ case "$features" in
     *) echo "FEATURES must be profiles or profiles-with-snps" >&2; exit 2 ;;
 esac
 
-export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 NUMBA_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
 if [[ $mode == --progress ]]; then
     results=${RESULTS:-$out/results}
@@ -107,6 +107,7 @@ if [[ $mode == --view-only ]]; then
 fi
 {
     echo "[$(date -Is)] $mode | $features | $run -> $results"
+    if [[ $mode == --resume ]]; then echo "Resuming from $results/conditional.sqlite"; fi
     echo "Rooted tree: $tree"
     "$py" -m ko_variation.calculate --features "$features" --input "$run" --tree "$tree" \
         --out "$results" --search bounded --null-backend "$backend" --effect-backend dense \

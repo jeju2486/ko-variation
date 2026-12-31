@@ -1,12 +1,15 @@
 """Run-local reuse for conditional intercept-only nulls."""
 from collections import OrderedDict
 from concurrent.futures import Future
+from pathlib import Path
 from threading import Lock
 from time import perf_counter_ns
 
 import numpy as np
 
 from . import glmm, kinship
+
+CACHE_BYTES = 128 << 20
 
 
 class SharedCache:
@@ -52,15 +55,19 @@ class SharedCache:
 class ConditionalNulls:
     """Each instance belongs to exactly one tree, sample order and backend."""
 
-    def __init__(self, K, samples, tree_path, bounded):
+    def __init__(self, K, samples, tree_path, bounded, *, cache_bytes=CACHE_BYTES, newick=None):
         self.K = K
         self.samples = samples
         self.n = len(samples) if K is None else len(K)
         self.width = (self.n+7)//8
         self.bounded = bounded
         self.root = None
-        if tree_path is not None:
-            self.root = kinship.read_tree(tree_path)
+        # Pass the same small Newick snapshot to spawned workers. Deep parent-linked
+        # trees are expensive to pickle and can exceed the recursion limit.
+        self.newick = Path(tree_path).read_text(encoding="utf-8") if tree_path is not None else newick
+        if self.newick is not None:
+            self.root = kinship._NewickParser(self.newick.strip()).parse()
+            kinship._assign_depths(self.root, "error")
             leaves = [v for v in kinship._walk_preorder(self.root) if v.is_leaf]
             tips = {v.name: v.depth for v in leaves}
             if (len(leaves) != len(samples) or len(tips) != len(samples)
@@ -70,8 +77,8 @@ class ConditionalNulls:
             if not np.isfinite(self.scale) or self.scale <= 0:
                 raise ValueError("Invalid tree covariance scale")
         # Estimated retained array sizes. In-flight fits are separate.
-        self.subsets = SharedCache(128 << 20)
-        self.nulls = SharedCache(128 << 20)
+        self.subsets = SharedCache(cache_bytes)
+        self.nulls = SharedCache(cache_bytes)
 
     def vector(self, bits):
         data = np.frombuffer(bits.to_bytes(self.width, "little"), dtype="u1")

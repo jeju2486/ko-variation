@@ -37,8 +37,22 @@ matrix files after calculation and starts a new log. The second command
 reuses compatible completed results or continues from saved responses,
 refreshes the matrix and appends to the log. It stops if no prior run is
 available or the inputs, tree or calculation settings have changed.
-The thread count can change. The Bash runner uses `flock` to prevent
+`THREADS` (CLI `--threads`) sets the maximum number of worker processes.
+With a single worker the parent scores responses directly. The Bash runner uses `flock` to prevent
 concurrent runs in one output directory.
+
+To continue a threaded profile run after updating, stop the old job and
+wait for it to exit. Keep the same cleaner run, tree, output directory,
+backend, feature set and distance cutoff. The worker count may change.
+
+```sh
+THREADS=32 bash examples/run_kovar.sh mydataset --re-run
+```
+
+Tool 1 prints the committed and pending response counts before dispatch.
+It skips every committed index, even when workers finished out of order.
+Responses interrupted before commit start again. No migration is needed.
+Omitting `--re-run` requests a fresh calculation.
 
 The default paths are `$OUT/tree/profiles/results/`, `$OUT/tree/profiles/view/matrix.html`
 and `$OUT/tree/profiles/calculation.log`. Dense runs omit the `tree/` component.
@@ -223,15 +237,17 @@ Even equal subset sizes do not establish equal membership. Pooling those
 fits would change the model. PC screening is excluded from this search
 because it can omit eligible discoveries.
 
-The run-local subset cache uses the complete joint sample mask. The
-bounded null cache also requires the restricted response bits. Workers
-requesting the same calculation share one in-flight fit. Only bounded
+Each process keeps a local subset cache keyed by the complete joint sample
+mask. The bounded null cache also requires the restricted response bits.
+Different workers may independently fit the same design. Only bounded
 tree mode additionally uses complement symmetry. It maps fitted means
 back to the original response orientation before scoring. Full distal
-effects always use the original calls and dense algebra. The two caches
-each budget approximately 128 MiB for retained arrays. Worker workspaces,
-active fits and shared input arrays are additional. Eviction and restarts
-can change the number of fits. The caches never persist across runs.
+effects always use the original calls and dense algebra. Workers divide
+two estimated array budgets of 128 MiB each, one for subsets and one for
+nulls. The parent keeps up to another 128 MiB for effect inputs. Each
+process also needs its own Python runtime, input patterns and working
+memory. Lower `THREADS` if memory is tight. The caches never persist
+across runs. Scheduling, eviction and restarts can change the fit counts.
 
 `conditional.tsv.gz` contains significant labels and explicit model failures.
 Filter on `status=OK`. The cell counts use response then predictor. Within a
@@ -280,7 +296,8 @@ toward the operation totals.
 - `null_fits` counts fits across eligible joint sample subsets. A response
   with no eligible pairs needs zero fits. A response with many distinct
   intersections can need many fits. The score bound runs after this work.
-- `null_cache_hits` counts reuse, including waits for another worker.
+- `null_cache_hits` counts local reuse. Historical threaded rows also
+  include waits for another worker.
   For a completed response, fits plus hits must equal the number of eligible
   joint subsets. `subset_hits` counts reuse of covariance preparation for
   new fits. A complement view can require a new fit or reuse an existing one.
@@ -293,9 +310,10 @@ The original 0.9.6 bounded scan (`d47c1f3`) counted visited pairs. It grouped
 predictors by joint mask too, and used process workers and packed blocks.
 It ran distance checks and effects after scanning. The later 0.9.6 path
 (`196b2f1`) added global pruning and predictor hierarchies. Current DBG
-cleaner production uses thread workers, packed eligibility, grouped fits
-and conservative variance bounds. Each completed response
-includes distance checks and any distal refits. Comparing progress lines
+cleaner production uses persistent processes, packed eligibility, grouped fits
+and conservative variance bounds. Each worker handles a complete response
+through scoring. Only the parent holds the placement table, checks distances,
+refits distal effects and writes completed responses to SQLite. Comparing progress lines
 alone cannot establish a speed change.
 
 ## Offline matrix
@@ -428,9 +446,9 @@ a compatible resume to create them.
 Tree nulls use the restricted tree directly. The deepest shared ancestor
 of two retained tips determines whether the covariance has any off-diagonal
 entry above the solver tolerance. Only dense fallbacks and signed effect
-refits request a dense covariance and eigensystem. Concurrent requests
-share the same preparation for each exact sample mask within the bounded
-subset cache. The progress report counts these requests under
+refits request a dense covariance and eigensystem. Each process reuses
+preparation for an exact sample mask within its own bounded subset cache.
+The progress report counts these requests under
 `dense_subset_builds` and `dense_subset_hits`. Older checkpoint rows lack
 those counters. Distinct intersections can still require many null fits. Pair
 enumeration remains quadratic in the retained pattern count. Start with a

@@ -38,6 +38,10 @@ completed Option C results, run just the last command with `--refresh`.
 The [compact runner](examples/run_kovar.sh) selects a completed unitig-free
 run with an analysis directory. **It starts fresh by default.** Add
 `--re-run` to reuse compatible results or resume an interrupted calculation.
+For example, after stopping the previous job, use
+`THREADS=32 bash examples/run_kovar.sh mydataset --re-run` with the same
+inputs and settings. Tool 1 now uses worker processes. It keeps all
+committed responses from the threaded calculation.
 Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading-progress)
 during a run. Use `--view-only` to update the figures without running Tool 1.
 Set `DBG_PREVIEW` to supply a separate preview for the same graph or

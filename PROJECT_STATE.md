@@ -7,6 +7,14 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- Conditional Tool 1 uses persistent processes with local caches and one
+  numerical thread each. The parent retains placements, performs distal
+  refits and commits responses by original ID. Keep checkpoint revisions
+  and settings unchanged. Use `--re-run` after stopping the threaded job.
+  A 613-isolate synthetic resume from `b74a20c` preserved existing rows
+  and matched uninterrupted feature and association tables, including
+  when completed indices had gaps. Server speedup remains unmeasured.
+
 - Tree nulls skip dense cohort and subset matrices. Dense fallback and effect
   fits reuse bounded, mask-specific eigensystems. Numba is a base dependency.
   The runner checks the backend before refreshing figures. The synthetic
@@ -20,7 +28,7 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
   callability. Synthetic sensitivity is documented in benchmarks/README.md.
   Production sensitivity and any multinomial speedup remain unmeasured.
 
-- Conditional bounded Tool 1 shares covariance preparation by exact mask
+- Conditional bounded Tool 1 reuses covariance preparation within each worker by exact mask
   and null fits by mask and restricted response. Packed tiles check four
   cells. Progressive dense rejection preserves full candidate coverage.
   Profiles default to tree nulls and dense effects under `$OUT/tree/profiles/`.

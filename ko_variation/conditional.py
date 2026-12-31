@@ -1,6 +1,5 @@
 """Conditional, inter-locus association tests for DBG cleaner products."""
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
 import json
@@ -15,9 +14,9 @@ from threadpoolctl import threadpool_limits
 
 from . import cleaner, glmm, profiles
 from .bounded_loci import VarianceBound, refine_negative, row_counts
-from .conditional_nulls import ConditionalNulls
+from .conditional_nulls import CACHE_BYTES, ConditionalNulls
 from .dataset import fingerprints, output_dir, read_json
-from .discovery_execution import bounded_map
+from .discovery_execution import bounded_map, process_pool
 from .discovery_store import atomic_json, digest, write_gzip
 from .kinship import build_tree_covariance
 
@@ -129,27 +128,26 @@ def expand(test, score, labels, pairs, groups, spans, positive, cutoff, y, x, nu
                 yield row + [float(score.p_score), float(score.beta_score), *evidence, status, beta]
 
 
-def analyse(args, groups, spans, nulls, threshold, db):
-    bounded = args.search == "bounded"
-    if not bounded:
-        groups = [(p, [label]) for p, labels in groups for label in labels]
+def make_scorer(groups, nulls, minimum, threshold):
+    """Build once per process. Each task owns a whole response and all its masks."""
+    bounded = nulls.bounded
     n = nulls.n
     width = (n+7)//8
     cutoff = chdtri(1, threshold)
-    calls = PackedCalls(groups, width, args.min_cell_count) if bounded else None
+    calls = PackedCalls(groups, width, minimum) if bounded else None
 
     def packed(bits):
         return bits.to_bytes(width, "little")
 
     def response(i):
-        stats, rows = Counter(), []
-        pattern, labels = groups[i]
+        stats, hits = Counter(), []
+        pattern = groups[i][0]
         started = perf_counter_ns()
-        jobs = candidates(groups, i, args.min_cell_count, bounded, stats, calls)
+        jobs = candidates(groups, i, minimum, bounded, stats, calls)
         stats["eligibility_ns"] = perf_counter_ns()-started
         for mask, predictors in jobs.items():
             ybits = pattern.bits & mask
-            indices, y, fit, cache = nulls.get(i, mask, ybits, stats)
+            indices, _, fit, cache = nulls.get(i, mask, ybits, stats)
             started = perf_counter_ns()
             bound = VarianceBound(cache) if bounded and fit.converged else None
             keys = list(predictors)
@@ -174,30 +172,71 @@ def analyse(args, groups, spans, nulls, threshold, db):
                     stats["exact_scores"] += len(scores)
                 else:
                     scores = [glmm.ScoreResult(status=fit.status)] * len(block)
-                for key, x, score in zip(block, X, scores):
+                for key, score in zip(block, scores):
                     if score.status == "OK" and score.p_score > threshold:
                         continue
                     v = key[0]
                     test = hashlib.sha256(packed(mask)+packed(ybits)+packed(v)).hexdigest()
-                    stats["score_ns"] += perf_counter_ns()-started
-                    rows.extend(expand(test, score, labels, predictors[key], groups, spans,
-                                       ybits & v, args.distal_bp, y, x, nulls, mask, stats))
-                    started = perf_counter_ns()
+                    hits.append((test, score, predictors[key], mask, v))
             stats["score_ns"] += perf_counter_ns()-started
         if stats["null_fits"] + stats["null_cache_hits"] != len(jobs):
             raise RuntimeError("Expected one null lookup per eligible joint sample subset")
-        return i, json.dumps(stats), json.dumps(rows, allow_nan=False)
+        return i, stats, hits
 
+    return response
+
+
+def init_worker(groups, K, samples, newick, bounded, minimum, threshold, workers):
+    global _score_response
+    threadpool_limits(limits=1)
+    nulls = ConditionalNulls(K, samples, None, bounded, newick=newick, cache_bytes=CACHE_BYTES // workers)
+    _score_response = make_scorer(groups, nulls, minimum, threshold)
+
+
+def score_response(i):
+    return _score_response(i)
+
+
+def score_pending(args, groups, nulls, threshold, done):
+    pending = (i for i in range(len(groups)) if i not in done)
+    workers = min(args.threads, len(groups) - len(done))
+    if not workers:
+        return
+    if workers == 1:
+        yield from map(make_scorer(groups, nulls, args.min_cell_count, threshold), pending)
+        return
+    init = (groups, nulls.K, nulls.samples, nulls.newick, nulls.bounded,
+            args.min_cell_count, threshold, workers)
+    with process_pool(workers, init_worker, init) as pool:
+        yield from bounded_map(pool, score_response, pending, workers, ordered=False)
+
+
+def analyse(args, groups, spans, nulls, threshold, db):
+    if not nulls.bounded:
+        groups = [(p, [label]) for p, labels in groups for label in labels]
     db.execute("CREATE TABLE IF NOT EXISTS done (i INTEGER PRIMARY KEY, stats TEXT, hits TEXT)")
     done = {i for i, in db.execute("SELECT i FROM done")}
-    pending = (i for i in range(len(groups)) if i not in done)
-    with ThreadPoolExecutor(args.threads) as pool:
-        for result in bounded_map(pool, response, pending, args.threads, ordered=False):
-            with db:
-                db.execute("INSERT INTO done VALUES (?,?,?)", result)
-            done.add(result[0])
-            if len(done) % 100 == 0:
-                print(f"[conditional] {len(done)}/{len(groups)} responses", flush=True)
+    if any(i < 0 or i >= len(groups) for i in done):
+        raise ValueError("Checkpoint contains an invalid response index")
+    print(f"[conditional] {len(done):,}/{len(groups):,} responses already committed, "
+          f"{len(groups)-len(done):,} pending", flush=True)
+    # Only the parent keeps the large placement dictionary, refits rare distal
+    # hits and commits each complete response. Original orientation matters here.
+    for i, stats, hits in score_pending(args, groups, nulls, threshold, done):
+        pattern, labels = groups[i]
+        rows = []
+        for test, score, pairs, mask, v in hits:
+            indices = np.flatnonzero(nulls.vector(mask))
+            y = nulls.vector(pattern.bits)[indices]
+            x = nulls.vector(v)[indices]
+            rows.extend(expand(test, score, labels, pairs, groups, spans, pattern.bits & v,
+                               args.distal_bp, y, x, nulls, mask, stats))
+        with db:
+            db.execute("INSERT INTO done VALUES (?,?,?)",
+                       (i, json.dumps(stats), json.dumps(rows, allow_nan=False)))
+        done.add(i)
+        if len(done) % 100 == 0:
+            print(f"[conditional] {len(done)}/{len(groups)} responses", flush=True)
 
     stats = Counter()
     for i, data in db.execute("SELECT i, stats FROM done"):
@@ -321,7 +360,7 @@ def run(args):
     kinds = ("carriage", "allele", "marker")
     if analysis is not None:
         kinds = ("carriage", "snp", "profile") if analysis.include_snps else ("carriage", "profile")
-    print(f"[conditional] {args.null_backend} nulls, dense effects, {args.threads} workers", flush=True)
+    print(f"[conditional] {args.null_backend} nulls, dense effects, up to {args.threads} processes", flush=True)
     print("[conditional] retained " + ", ".join(f"{counts[k]:,} {k}" for k in kinds), flush=True)
     bounded = args.search == "bounded"
     if args.null_backend == "tree":
