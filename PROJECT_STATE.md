@@ -7,6 +7,11 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- `benchmarks.unresolved` compares masks with forced target or absent
+  calls on a fixed family. Keep observed carriage separate from allele
+  callability. Synthetic sensitivity is documented in benchmarks/README.md.
+  Production sensitivity and any multinomial speedup remain unmeasured.
+
 - Conditional bounded Tool 1 shares covariance preparation by exact mask
   and null fits by mask and restricted response. Packed tiles check four
   cells. Progressive dense rejection preserves full candidate coverage.

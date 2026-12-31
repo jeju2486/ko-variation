@@ -1,5 +1,53 @@
 # Manuscript reproducibility and development
 
+## Unresolved carrier sensitivity
+
+Run from the development checkout. Omit the run path for the synthetic
+experiment. On real data the rooted tree is optional.
+
+```sh
+python -m benchmarks.unresolved
+python -m benchmarks.unresolved "$DBG_RUN" --tree "$TREE" --fits 20
+```
+
+This read-only diagnostic counts unresolved carriers across all loci.
+It keeps the current default MAF 0.05 label set, response order, four-cell
+minimum 20 and original Bonferroni family fixed. It samples 50,000 label
+pairs with replacement (seed 42), or enumerates smaller sets, skipping
+same-locus pairs. Larger runs may miss rare changes. Use `--pairs` to vary
+the sample size. Distinct masks are a description of the inputs, not a
+prediction of null-fit counts.
+
+- **1** assigns every unresolved carrier the target variant for that
+  individual comparison. This is a stress test. Mutually exclusive profiles
+  cannot all be the true allele.
+- **2** removes carriage where the whole allele is uncallable. This can
+  contradict observed gene detections. Variant comparisons already exclude
+  these observations. Missing sites alone never erase a known gene.
+
+Compare each with the current mask. Changes in eligibility are reported
+separately from changes in unadjusted log odds among jointly eligible pairs.
+With a tree, the first `--fits` changed and jointly eligible pairs per
+scenario get dense KOVAR score tests and signed refits. Score flips count
+changes at the original corrected threshold among successful paired fits.
+This diagnostic omits distance filtering and does not recompute the full
+discovery set. It writes no results or checkpoints.
+
+Synthetic example with 600 carriers and 600 noncarriers, 12 hidden calls
+among carriers, 10,000 random draws per condition and two concentrated
+patterns. Values below are mean absolute errors against the complete
+table's unadjusted log odds ratio under random masking.
+
+| True variant log OR | Variant masked | Variant forced to 1 | Carriage forced to 2 |
+|---|---:|---:|---:|
+| 0 | 0.0301 | 0.0830 | 0.0180 |
+| 0.8109 | 0.0272 | 0.1003 | 0.0182 |
+
+The last column measures a different outcome. Observed carriage has zero
+error in both examples. When the 12 hidden calls all come from a cell with
+30 target carriers, masking leaves 18 and the variant pair loses eligibility.
+These scenarios do not measure cohort prevalence or solver speed.
+
 For a running DBG cleaner calculation, use the read-only
 [Tool 1 progress report](../docs/conditional.md#reading-progress).
 Historical unitig benchmarks below retain the three-tool numbering.
