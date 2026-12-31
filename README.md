@@ -10,7 +10,7 @@ For new [conditional analyses](docs/conditional.md), use a DBG cleaner run
 and a matching rooted tree. With DBG cleaner 0.4 or 0.5, KOVAR tests locus
 carriage, SNP patterns and filtered allele profiles (Option C).
 It requires no KOVAR reconstruction, unitig catalogue, Cuttlefish,
-`gfa1_parser` or optional Python extras. Install DBG cleaner separately to
+`gfa1_parser`. Install the tree extra for the default profile solver and DBG cleaner separately to
 build the graph. Existing marker-enabled graphs remain supported.
 
 | Current workflow | Command | Output |
@@ -19,7 +19,7 @@ build the graph. Existing marker-enabled graphs remain supported.
 | Tool 2 · Visualisation | `kovar-visualise` | Interactive map and paper figure |
 
 ```sh
-python -m pip install -e .
+python -m pip install -e '.[tree]'
 kovar-calculate --features profiles --input cleaner-run --tree rooted.nwk --out results --mode production
 kovar-visualise --input cleaner-run --results results --out view
 ```
@@ -39,8 +39,9 @@ Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading
 during a run. Use `--view-only` to update the figures without running Tool 1.
 Set `DBG_PREVIEW` to supply a separate preview for the same graph or
 `REFERENCE` to choose a sample.
-Dense nulls remain the default. The [optional tree solver](docs/conditional.md#choosing-a-null-backend)
-uses `NULL_BACKEND=tree` and a separate calculation directory.
+The [default tree solver](docs/conditional.md#choosing-a-null-backend)
+writes under `$OUT/tree/`. Set `NULL_BACKEND=dense` for previous dense runs,
+including progress checks, resumes and figure refreshes.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 

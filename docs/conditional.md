@@ -4,8 +4,8 @@ Option C targets DBG cleaner 0.4.0 (2d05da8) with the default unitig-free
 runner. Panaroo membership, annotations and assemblies supply the graph.
 DBG cleaner supplies the inputs. **Tool 1** (`kovar-calculate`) calculates
 associations and **Tool 2** (`kovar-visualise`) draws the results.
-You can skip unitig reconstruction, Cuttlefish and `gfa1_parser`. The base KOVAR installation
-(`python -m pip install -e .`) suffices for both commands.
+You can skip unitig reconstruction, Cuttlefish and `gfa1_parser`. Install
+`python -m pip install -e '.[tree]'` for the default profile calculation.
 
 Use a fresh output directory, the unmodified cleaner directory and a rooted
 Newick tree with branch lengths and exactly the graph sample names. Supply a
@@ -40,8 +40,9 @@ available or the inputs, tree or calculation settings have changed.
 The thread count can change. The Bash runner uses `flock` to prevent
 concurrent runs in one output directory.
 
-The default paths are `$OUT/results/`, `$OUT/view/matrix.html` and
-`$OUT/calculation.log`. Input hashes stay in metadata. Use a separate
+The default paths are `$OUT/tree/results/`, `$OUT/tree/view/matrix.html` and
+`$OUT/tree/calculation.log`. Dense runs omit the `tree/` component.
+Input hashes stay in metadata. Use a separate
 `OUT` to keep different runs side by side. A fresh run replaces only
 known calculation and view files. It leaves unrelated files, prepared
 inputs and older tagged directories alone. When the new results directory
@@ -58,7 +59,8 @@ priority. A missing explicit path is an error.
 
 For raw input only, the runner uses Biopython (`python -m pip install biopython`)
 to midpoint-root the tree and caches the result in
-`$OUT/prepared_inputs/<species>_core.midpoint.treefile`. A JSON sidecar
+`$OUT/tree/prepared_inputs/<species>_core.midpoint.treefile` for tree runs.
+Dense runs use `$OUT/prepared_inputs/`. A JSON sidecar
 records the source and rooted tree hashes. It requires matching sample IDs and keeps every tip.
 Check that midpoint rooting suits the analysis. Supply a reviewed root with
 `TREE` when available. A changed tree requires a fresh calculation.
@@ -82,37 +84,33 @@ For direct commands, `kovar-calculate` still requires an empty directory,
 For a paired comparison, use `--mode reference`
 with another output directory. The default without a mode is exhaustive.
 An input containing a reconstruction manifest follows the existing legacy workflow.
-Otherwise `graph.json` selects this experimental branch. Both preset modes
-use dense PQL null and effect fits. A separate tree-null option is described
-below. Neighbour and tree effects, hierarchy, masked calls, a manual memory
+Otherwise `graph.json` selects the conditional workflow. Profile calculations
+use tree nulls by default, including `--mode production`. Reference mode
+and legacy full-allele runs default to dense nulls. Effects always use dense
+fits. Neighbour and tree effects, hierarchy, masked calls, a manual memory
 budget and manual test counts are unavailable here.
 
 ### Choosing a null backend
 
+For a new tree run, use the default. Omit `--re-run` only when you intend
+to start fresh.
+
+```sh
+THREADS=32 bash examples/run_kovar.sh mydataset
+bash examples/run_kovar.sh mydataset --progress
+```
+
 For an existing dense calculation, keep the original inputs and settings.
-An already running process keeps its loaded code. After it exits, an updated
-runner with `--re-run` skips completed responses. Omit `--re-run` only when
-you intend to start fresh. Existing checkpoint rows have no timing breakdown.
+Set `NULL_BACKEND=dense` on every invocation, including `--view-only`.
 
 ```sh
-THREADS=32 bash examples/run_kovar.sh mydataset --re-run
-THREADS=32 bash examples/run_kovar.sh mydataset --progress
+NULL_BACKEND=dense THREADS=32 bash examples/run_kovar.sh mydataset --re-run
+NULL_BACKEND=dense bash examples/run_kovar.sh mydataset --progress
 ```
 
-For a separate experimental tree calculation, run the following from the
-development checkout with `ROOT` set to the dataset parent directory.
-Set `NULL_BACKEND=tree` on every invocation of that run.
-
-```sh
-python -m pip install -e '.[tree]'
-NULL_BACKEND=tree THREADS=32 bash examples/run_kovar.sh mydataset
-NULL_BACKEND=tree bash examples/run_kovar.sh mydataset --progress
-```
-
-By default this writes to `$OUT/tree/`, with separate results, view and
-log. Unset any explicit `RESULTS` override or choose a distinct directory.
-To continue that run, add `--re-run` with the same backend. Direct commands
-use `--search bounded --null-backend tree --effect-backend dense` in place
+Unset any explicit `RESULTS` override or choose a distinct directory when
+switching backends. For direct dense commands use
+`--search bounded --null-backend dense --effect-backend dense` in place
 of `--mode production`. Switching backend requires a separate calculation.
 Tool 1 rejects a backend change on resume or fresh replacement.
 
@@ -120,9 +118,9 @@ The [tree solver](tree_null.md) uses the same rooted-tree covariance and
 PQL model, with a different numerical evaluation and inner optimisation
 tolerance. It contracts the tree to the exact retained tips, keeping their
 order and scaling by their mean depth. Failed tree fits retry dense algebra.
-Successful fits can still differ numerically. Compare decisions and signed
-effects against dense results before relying on this option. No matched
-performance or accuracy result is available for the conditional tree path.
+Successful fits can still differ numerically. The [paired synthetic
+benchmark](../benchmarks/README.md) compared conditional decisions and
+effects. Production timing and agreement remain unmeasured.
 
 ## Calls and observations
 

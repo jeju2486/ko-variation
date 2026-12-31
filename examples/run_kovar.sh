@@ -20,7 +20,7 @@ root=${ROOT:-$PWD}
 out=${OUT:-$root/kovar_output/$species}
 py=${KOVAR_PYTHON:-python}
 bp=${DISTAL_BP:-10000}
-backend=${NULL_BACKEND:-dense}
+backend=${NULL_BACKEND:-tree}
 case "$backend" in
     dense) ;;
     tree)

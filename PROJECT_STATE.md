@@ -15,8 +15,10 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 - Conditional bounded Tool 1 shares covariance preparation by exact mask
   and null fits by mask and restricted response. Packed tiles check four
   cells. Progressive dense rejection preserves full candidate coverage.
-  Existing dense profiles keep revision 2. The separate experimental
-  `NULL_BACKEND=tree` path uses 0.9.5 tree contrasts and complement reuse.
+  Profiles default to tree nulls and dense effects under `$OUT/tree/`.
+  Reference and legacy modes retain dense defaults. Set `NULL_BACKEND=dense`
+  for existing dense runs, including progress, resume and view refresh.
+  Both profile backends keep revision 2 and separate checkpoints.
   Never combine nulls across sample sets. Inspect worker seconds and cache
   counts with `--progress`. The synthetic `--benchmark` compared 64 VV
   pairs at 613 isolates. Tree and dense decisions matched and the tree

@@ -1,8 +1,9 @@
-# Optional tree-null backend
+# Tree-null backend
 
-Install with `python -m pip install '.[tree]'` and add `--null-backend tree` to
-the normal discovery command. Dense fitting remains the default while the
-larger real-data validation of the tighter optimizer is pending.
+Install with `python -m pip install '.[tree]'`. Tree nulls are the default
+for [DBG cleaner profiles](conditional.md#choosing-a-null-backend) except
+in reference mode. Legacy workflows default to dense nulls and can opt in
+with `--null-backend tree`.
 
 The same outer logistic PQL loop uses tree contrasts, covariance products and
 solves for `S = diag(1/W) + tau*K`. Rooting, normalization, retained sample order,

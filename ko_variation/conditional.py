@@ -281,6 +281,8 @@ def run(args):
         raise ValueError("DBG cleaner requires intrinsic masks, dense effects, automatic family size "
                          "and exhaustive or bounded search without --memory-gb")
     analysis = profiles.select(args.input, vars(args).pop("features", None))
+    # Resolve after auto-detecting profiles, before recording checkpoint settings.
+    args.null_backend = args.null_backend or ("tree" if analysis is not None else "dense")
     if fresh and analysis is None:
         raise ValueError("--fresh requires DBG cleaner profiles")
     graph = None

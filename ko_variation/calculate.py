@@ -365,7 +365,7 @@ def main(argv=None):
     p.add_argument("--mode", choices=("reference", "production"),
                    help="Reference uses exhaustive search and dense effects. Production uses bounded "
                         "search and neighbour effects. DBG cleaner inputs always use dense effects. "
-                        "Both use dense nulls.")
+                        "Production uses tree nulls for DBG cleaner profiles, dense otherwise.")
     p.add_argument("--search", choices=("exhaustive", "bounded", "hierarchy"),
                    help="Bounded uses conservative score bounds with full coverage. "
                         "Hierarchy uses representative screening and can miss associations.")
@@ -375,7 +375,7 @@ def main(argv=None):
     p.add_argument("--coarse-retain", type=float,
                    help="Fraction of scorable coarse pairs retained by PC40 (default 0.10).")
     p.add_argument("--null-backend", choices=("dense", "tree"),
-                   help="Default dense. Tree uses optional Numba contrasts and requires a separate run.")
+                   help="Default tree for DBG cleaner profiles, dense otherwise. Tree requires Numba.")
     p.add_argument("--effect-backend", choices=("dense", "tree", "neighbour"),
                    help="Neighbour uses audited approximate effects with full-fit fallback")
     p.add_argument("--threads", type=int, default=1)
@@ -394,9 +394,10 @@ def main(argv=None):
     if args.coarse_retain is not None:
         if args.search != "hierarchy" or args.coarse_screen == "none" or not 0 < args.coarse_retain <= 1:
             p.error("--coarse-retain requires hierarchy with PC screening and a fraction in (0, 1]")
-    args.null_backend = args.null_backend or "dense"
     from .cleaner import graph_folder
     cleaner = graph_folder(args.input)
+    if not cleaner or args.mode == "reference":
+        args.null_backend = args.null_backend or "dense"
     args.effect_backend = args.effect_backend or ("neighbour" if production and not cleaner else "dense")
     del args.mode  # Fingerprint the resolved settings, regardless of spelling.
     if (min(args.min_cell_count, args.distal_bp) < 0 or args.threads < 1 or
