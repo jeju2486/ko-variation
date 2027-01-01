@@ -31,6 +31,7 @@ bp=${DISTAL_BP:-10000}
 backend=${NULL_BACKEND:-tree}
 features=${FEATURES:-profiles}
 base_out=$out
+name=panaroo
 map_species=$species
 if ((regional)); then
     [[ $species != saureus_benchmark ]] || map_species=saureus
@@ -40,37 +41,36 @@ if ((regional)); then
         [[ $key =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid map version or collection" >&2; exit 2; }
     done
     export DBG_RUN=${DBG_RUN:-$root/dbg_ppanggolin_output/$map_species/$version/$collection}
-    out="$out/ppanggolin/$version/$collection"
+    name=ppanggolin
+    if [[ $version != v1 || $collection != "$species" ]]; then
+        name+="+$version+$collection"
+    fi
 fi
 case "$backend" in
-    dense) ;;
-    tree) out="$out/tree" ;;
+    tree) ;;
+    dense) name+="+dense" ;;
     *) echo "NULL_BACKEND must be dense or tree" >&2; exit 2 ;;
 esac
-# Prefer the same reviewed root across backends and feature sets.
+case "$features" in
+    profiles) ;;
+    profiles-with-snps) name+="+snps" ;;
+    *) echo "FEATURES must be profiles or profiles-with-snps" >&2; exit 2 ;;
+esac
+out="$base_out/$name"
+results=${RESULTS:-$out/results}
+view="$out/figures"
+log="$out/calculation.log"
+echo "[KOVAR] Output: $out"
 if [[ ! ${TREE:-} && ! ${RAW_TREE:-} ]]; then
-    for base in "$base_out" "$out" "$base_out/$backend"; do
+    for base in "$out" "$base_out"; do
         saved="$base/prepared_inputs/${species}_core.rooted.treefile"
         if [[ -f $saved ]]; then export TREE="$saved"; break; fi
     done
 fi
-# Keep the original SNP-inclusive checkpoint, view and log intact.
-case "$features" in
-    profiles) out="$out/profiles" ;;
-    profiles-with-snps) ;; # Original revision 2 paths and settings.
-    *) echo "FEATURES must be profiles or profiles-with-snps" >&2; exit 2 ;;
-esac
 
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 NUMBA_NUM_THREADS=1
 export PYTHONUNBUFFERED=1
 if [[ $mode == --progress ]]; then
-    results=${RESULTS:-$out/results}
-    if [[ $features == profiles-with-snps && ! ${RESULTS:-} && ! -e $results ]]; then
-        shopt -s nullglob
-        legacy=("$out"/conditional-profiles-*-"$bp"bp/conditional.sqlite)
-        [[ ${#legacy[@]} == 1 ]] || { echo "Set RESULTS to the active calculation directory." >&2; exit 1; }
-        results=${legacy[0]%/*}
-    fi
     exec "$py" -m benchmarks.conditional_progress "$results"
 fi
 # Tool 2 auto-detects the selected run's overview.html unless overridden.
@@ -88,7 +88,7 @@ from ko_variation.profiles import select_run
 root, out, species, mode, regional, map_species = sys.argv[1:]
 override = os.getenv("DBG_RUN")
 try:
-    tag, graph = select_run(Path(root)/"dbg_cleaner_output"/map_species, Path(override) if override else None)
+    _, graph = select_run(Path(root)/"dbg_cleaner_output"/map_species, Path(override) if override else None)
     if (graph/"locus_regions.tsv").is_file() != (regional == "1"):
         sys.exit("PPanGGOLiN inputs require --ppanggolin and a completed DBG cleaner all export.")
     tree = ""
@@ -99,22 +99,15 @@ try:
     elif mode != "--view-only":
         from ko_variation.runner_tree import select_tree
         tree = select_tree(Path(root), Path(out), species, graph, os.getenv("TREE"), os.getenv("RAW_TREE"))
-    print(tag, graph, tree, sep="\t")
+    print(graph, tree, sep="\t")
 except (OSError, ValueError, KeyError) as error:
     sys.exit(f"KOVAR input error: {error}")
 PY
 )
-IFS=$'\t' read -r dataset run tree <<< "$selection"
-results=${RESULTS:-$out/results}
-view="$out/view"
-log="$out/calculation.log"
+IFS=$'\t' read -r run tree <<< "$selection"
 tee_options=()
 if [[ $mode != --fresh ]]; then
     tee_options=(-a)
-    legacy="$out/conditional-profiles-$dataset-${bp}bp"
-    if [[ $features == profiles-with-snps && ! ${RESULTS:-} && ! -e $results && -f $legacy/conditional_identity.json ]]; then
-        results=$legacy
-    fi
     [[ -f $results/conditional_identity.json ]] || { echo "No previous run in $results. Check RESULTS and DBG_RUN." >&2; exit 1; }
 fi
 [[ ! -L $log && ! -L $results && ! -L $view ]] || { echo "Refusing linked outputs" >&2; exit 1; }

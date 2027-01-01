@@ -53,12 +53,10 @@ Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading
 during a run. Use `--view-only` to update the figures without running Tool 1.
 Set `DBG_PREVIEW` to supply a separate preview for the same graph or
 `REFERENCE` to choose a sample.
-The [default tree solver](docs/conditional.md#choosing-a-null-backend)
-writes under `$OUT/tree/profiles/`. Start a new run for this feature set.
-To resume or inspect the older SNP-inclusive calculation in its original
-directory, set `FEATURES=profiles-with-snps` on the runner or use
-`--features profiles-with-snps` with Tool 1. Keep `NULL_BACKEND=dense`
-for previous dense runs, including progress checks, resumes and figure refreshes.
+The runner writes to `kovar_output/<dataset>/ppanggolin/` or
+`kovar_output/<dataset>/panaroo/`. Open `figures/matrix.html` for the map
+and `results/` for tables and checkpoints. See the
+[runner layout](docs/conditional.md#runner-output) for non-default settings.
 Older graph-only datasets retain the
 full-allele workflow and checkpoint format.
 

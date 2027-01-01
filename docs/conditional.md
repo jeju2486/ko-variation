@@ -41,37 +41,28 @@ available or the inputs, tree or calculation settings have changed.
 With a single worker the parent scores responses directly. The Bash runner uses `flock` to prevent
 concurrent runs in one output directory.
 
-To continue a threaded profile run after updating, stop the old job and
-wait for it to exit. Keep the same cleaner run, tree, output directory,
-backend, feature set and distance cutoff. The worker count may change.
+## Runner output
 
-```sh
-THREADS=32 bash examples/run_kovar.sh mydataset --re-run
+The runner uses one directory per workflow under `$OUT` (default
+`$ROOT/kovar_output/<dataset>`). For example, a standard regional run writes
+
+```text
+kovar_output/saureus/ppanggolin/
+    results/          association tables, summary and checkpoints
+    figures/          matrix.html, paper.svg and supporting files
+    prepared_inputs/  cached midpoint tree when needed
+    calculation.log
 ```
 
-Tool 1 prints the committed and pending response counts before dispatch.
-It skips every committed index, even when workers finished out of order.
-Responses interrupted before commit start again. No migration is needed.
-Omitting `--re-run` requests a fresh calculation.
+The original workflow uses `panaroo/` alongside `ppanggolin/`. A custom
+map or collection adds `+<version>+<collection>` to the directory name.
+Dense nulls add `+dense` and individual SNP tests add `+snps`.
+Keep the same options for progress, audit, resume and figure refresh.
+The runner prints the output directory at startup.
 
-The default paths are `$OUT/tree/profiles/results/`, `$OUT/tree/profiles/view/matrix.html`
-and `$OUT/tree/profiles/calculation.log`. Dense runs omit the `tree/` component.
-The new feature set requires a fresh calculation. The previous SNP-inclusive
-checkpoints, figures and logs remain in their original directories. To inspect
-or resume those runs, keep their original backend and set `FEATURES=profiles-with-snps`.
-
-```sh
-FEATURES=profiles-with-snps bash examples/run_kovar.sh mydataset --progress
-FEATURES=profiles-with-snps THREADS=32 bash examples/run_kovar.sh mydataset --re-run
-```
-
-Input hashes stay in metadata. Use a separate
-`OUT` to keep different runs side by side. A fresh run replaces only
-known calculation and view files. It leaves unrelated files, prepared
-inputs and older tagged directories alone. Only SNP-inclusive mode falls
-back to a matching historical tagged calculation when results are absent.
-Set `RESULTS` to select an explicit calculation directory. Before refreshing
-figures, the runner checks the recorded null backend against `NULL_BACKEND`.
+Earlier layouts are neither searched nor migrated. Set `RESULTS` to
+select a specific calculation directory. A fresh run replaces managed
+calculation and figure files. Use `--re-run` to keep committed responses.
 
 The Bash runner accepts a rooted Newick tree via `TREE`. With no tree
 override it reuses `$OUT/prepared_inputs/<species>_core.rooted.treefile`
@@ -83,9 +74,7 @@ priority. A missing explicit path is an error.
 
 For raw input only, the runner uses Biopython (`python -m pip install biopython`)
 to midpoint-root the tree and caches the result in
-`$OUT/tree/profiles/prepared_inputs/<species>_core.midpoint.treefile` for tree runs.
-Dense runs use `$OUT/profiles/prepared_inputs/`. SNP-inclusive runs omit
-the `profiles/` component. A JSON sidecar
+the run directory under `prepared_inputs/`. A JSON sidecar
 records the source and rooted tree hashes. It requires matching sample IDs and keeps every tip.
 Check that midpoint rooting suits the analysis. Supply a reviewed root with
 `TREE` when available. A changed tree requires a fresh calculation.
@@ -134,7 +123,7 @@ For `saureus_benchmark` the map species is `saureus` and the dataset stays
 or collections. `DBG_RUN` overrides the input location. Keep these choices
 consistent across commands. Use a rooted tree matching the query collection.
 The default tree profile outputs go under
-`$OUT/ppanggolin/<version>/<collection>/tree/profiles/`. The first command
+`$OUT/ppanggolin/`. The first command
 starts fresh there. Panaroo results cannot be reused for regional calls.
 
 Keep `graph/`, `analysis/`, `carriage/`, `overview.html` and the hidden
@@ -410,7 +399,7 @@ For large score views peaks are kept separately per class, sign, layer
 and bin. Bins, regions, the distal unplaced export and SVGs remain specific
 to successful strict refits.
 
-**Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
+**Interactive figure.** Open `figures/matrix.html` offline. Select all pairs or
 one of three layers, search by family, locus or feature, and drag to zoom.
 Hover to preview a fitted pair on the ring and both neighbourhoods. Click
 to pin it, then click the same cell to cycle through its associations.

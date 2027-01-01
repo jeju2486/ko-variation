@@ -45,7 +45,7 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 - Conditional bounded Tool 1 reuses covariance preparation within each worker by exact mask
   and null fits by mask and restricted response. Packed tiles check four
   cells. Progressive dense rejection preserves full candidate coverage.
-  Profiles default to tree nulls and dense effects under `$OUT/tree/profiles/`.
+  Profiles default to tree nulls and dense effects under `$OUT/<workflow>/`.
   Reference and legacy modes retain dense defaults. Set `NULL_BACKEND=dense`
   for existing dense runs, including progress, resume and view refresh.
   Both profile backends use separate checkpoints.
