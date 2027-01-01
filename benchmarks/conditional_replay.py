@@ -13,6 +13,18 @@ from ko_variation import cleaner, conditional as c, profiles
 from ko_variation.dataset import digest, fingerprints, read_json
 
 
+# Revision 3 inputs from the preceding release (21bcf65, LF and CRLF).
+# Its loaders used the same full carriage masks for non-regional graphs.
+PRE_REGIONAL = {
+    "cleaner": ("a4da2d7aa1dc90f1fb6d3cc4abb116fd262519acb46123b277123e1dd1107464",
+                "6834cce136e3d83f129272ba0b89a0f062cecf932429470f96b84d205b149d66"),
+    "conditional": ("3c986ca9e58946098b43f6f5abccd82926cacc3b4d62cafa5a4c06f3b6b9205a",
+                    "16d0743c023e0d18e7fc9afcbf6cf22e9bbcc536f2eed11a7acedabedb1cd5ea"),
+    "profiles": ("ffab5ac0b69acfc1970096f6b170dde84ec0a3fc2703046f57da25267b3d48d9",
+                 "7f5ed20d935e25aed94bf31b5c7391463b13ce31a4bd47782df137357fe6d074"),
+}
+
+
 def exported(results, groups):
     indices = {tuple(f): i for i, (_, labels) in enumerate(groups) for f in labels}
     saved = defaultdict(dict)
@@ -92,7 +104,7 @@ def replay(args):
     summary = read_json(results/"conditional_summary.json")
     settings = ident["settings"]
     graph = cleaner.graph_folder(args.input)
-    if (ident["revision"] != 3 or settings["search"] != "bounded" or
+    if (ident["revision"] != profiles.revision(ident["dataset"], False) or settings["search"] != "bounded" or
             settings["null_backend"] != "tree" or summary.get("include_snps", True)):
         raise ValueError("Expected a completed bounded tree run with profiles only")
     if (not graph or profiles.input_hashes(graph) != ident["dataset"] or
@@ -100,7 +112,9 @@ def replay(args):
             digest(results/"conditional.tsv.gz") != summary["associations_digest"] or
             digest(results/"conditional_features.tsv.gz") != summary["features_digest"]):
         raise ValueError("Run identity mismatch. Check the original tree, DBG inputs and exports.")
-    if fingerprints(*ident["code"]) != ident["code"]:
+    current = fingerprints(*ident["code"])
+    if any(current[k] != v and not (ident["revision"] == 3 and v in PRE_REGIONAL.get(k, ()))
+           for k, v in ident["code"].items()):
         raise ValueError("Calculation code differs from the saved run. Use its original revision.")
     samples, groups, spans = cleaner.load(graph, settings["min_maf"], analysis=profiles.select(graph, "profiles"))
     del spans

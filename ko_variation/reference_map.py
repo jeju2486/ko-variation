@@ -23,7 +23,7 @@ class Position:
 
     @property
     def inferred(self):
-        return self.method in ("between", "near", "midpoint")
+        return self.method in ("between", "near", "midpoint", "region")
 
     @property
     def coordinate(self):
@@ -84,6 +84,7 @@ def _intervals(graph, reference, missing, reference_genes):
 def _projection(data):
     """Preserve DBG cleaner's circular centres, including non-midpoint estimates."""
     ref = data["reference"]
+    panel = ref.get("panel", False)
     name, size, mapped = ref["name"], ref["length"], ref["positions"]
     families = {key: info["family"] for key, info in data["loci"].items()}
     ambiguous = set(ref["ambiguous"])
@@ -103,11 +104,18 @@ def _projection(data):
     for key, row in mapped.items():
         method, centre = row["method"], row["centre"]
         bp = int(centre)+1
-        if method == "exact":
+        if panel and method not in ("panel", "region"):
+            raise ValueError(f"Invalid panel position method {method!r}")
+        if method == "exact" or (panel and method == "panel"):
             start, end = row["start"], row["end"]
             if not (1 <= start <= size and 1 <= end <= size and row["strand"] in ("+", "-")):
                 raise ValueError(f"Invalid reference span for {key}")
             p = Position(name, 0, bp, start, end, method, strand=row["strand"], centre=centre)
+        elif panel and method == "region":
+            start, end = row["start"], row["end"]
+            if not (1 <= start <= size and 1 <= end <= size):
+                raise ValueError(f"Invalid panel interval for {key}")
+            p = Position(name, 0, bp, start, end, method, centre=centre)
         elif method == "between":
             left, right = row["left"], row["right"]
             p = Position(name, 0, bp, flank(left), flank(right), method, left, right, centre=centre)
@@ -119,7 +127,10 @@ def _projection(data):
         else:
             raise ValueError(f"Unknown DBG cleaner placement method {method!r}")
         positions[key] = p
-    contigs = {name: dict(offset=0, length=size, circular=True)}
+    # A panel axis is a single contig of unspecified topology.
+    contigs = {name: dict(offset=0, length=size, circular=None if panel else True)}
+    if panel:
+        contigs[name]["panel"] = True
     return name, contigs, families, positions, ambiguous
 
 
@@ -175,7 +186,7 @@ def _sample_map(folder, requested):
             if not key or key in ambiguous:
                 continue
             start, end = gene["start"], gene["end"]
-            positions[key] = Position(name, offset, (start+end)//2, start, end)
+            positions[key] = Position(name, offset, ((start+end)//2-1)%length+1, start, (end-1)%length+1)
             genes[gene["id"]] = key
         offset += length
     if not positions:

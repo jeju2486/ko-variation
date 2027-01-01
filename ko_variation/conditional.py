@@ -334,8 +334,7 @@ def run(args):
                 ("input", "out", "tree", "resume", "threads")}
     revision = 1
     if analysis is not None:
-        # Preserve the original revision 2 identity for explicit SNP-inclusive resumes.
-        revision = 2 if analysis.include_snps else 3
+        revision = profiles.revision(inputs, analysis.include_snps)
         settings["features"] = "profiles"
     identity = dict(revision=revision, dataset=inputs, tree=digest(args.tree), settings=settings,
                     numpy=np.__version__, scipy=scipy.__version__,
@@ -352,6 +351,11 @@ def run(args):
         return 0
     if graph is None:
         graph = read_json(args.input/"graph.json")
+    regional = inputs.get("regional")
+    if regional or "species_map" in graph:
+        if not regional or graph.get("species_map", {}).get("id") != regional["map_id"]:
+            raise ValueError("Expected matching PPanGGOLiN graph, carriage and analysis from the all stage")
+        print(f"[conditional] PPanGGOLiN map {regional['map_id']} · masked regional carriage", flush=True)
     samples, groups, spans = cleaner.load(args.input, args.min_maf, graph, analysis=analysis)
     families = {key: info["family"] for key, info in graph["loci"].items()}
     markers = len(graph.get("markers", {}))
@@ -394,6 +398,8 @@ def run(args):
                            cleaner_maf=analysis.settings["maf"],
                            cleaner_min_call_rate=analysis.settings["min_call_rate"],
                            retained_sites=analysis.settings["counts"]["retained_sites"])
+        if regional:
+            summary["regional"] = regional
         atomic_json(args.out/"conditional_summary.json", summary)
         print("[conditional]", json.dumps(summary))
     return 0

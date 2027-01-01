@@ -62,6 +62,10 @@ def load(folder, maf, graph=None, *, analysis=None):
     loci, alleles, markers = g["loci"], g["alleles"], g.get("markers", {})
     carriage = matrix(folder, "carriage", samples, loci)
     callable_a = matrix(folder, "allele_callable", samples, loci)
+    full = (1 << len(samples))-1
+    callable_c = None
+    if "species_map" in g:
+        callable_c = matrix(folder.parent/"carriage", "carriage_callable", samples, loci)
 
     def optional_matrix(name):
         if mapped(g) or (folder/(name+".tsv")).exists():
@@ -86,7 +90,16 @@ def load(folder, maf, graph=None, *, analysis=None):
         resolved = sum(1 << index[s] for s, n in copies.items() if n == 1 and s not in excluded)
         if callable_a[locus] != resolved:
             raise ValueError(f"{locus}: inconsistent allele mask")
-        add(locus, "carriage", locus, carriage[locus], (1 << len(samples))-1)
+        mask = full
+        if callable_c is not None:
+            mask = callable_c[locus]
+            covered = info.get("region_covered", "")
+            # An unresolved copy can further restrict a covered zero. A detected
+            # copy stays positive even when its allele cannot be resolved.
+            if (len(covered) != len(samples) or set(covered) - {"0", "1"} or
+                    mask & ~int(covered[::-1], 2) or carriage[locus] & ~mask):
+                raise ValueError(f"{locus}: inconsistent regional carriage mask")
+        add(locus, "carriage", locus, carriage[locus], mask)
 
     seen = defaultdict(int)
     allele_calls = matrix(folder, "alleles", samples, alleles)
@@ -120,8 +133,10 @@ def load(folder, maf, graph=None, *, analysis=None):
             if not locus:
                 continue
             start, end = occurrence["start"], occurrence["end"]
+            size = path["length"]
+            limit = start+size-1 if path["circular"] else size
             if (locus not in loci or path["sample"] not in loci[locus]["copies"] or
-                    not 1 <= start <= end <= path["length"]):
+                    not 1 <= start <= size or not start <= end <= limit):
                 raise ValueError("Invalid locus placement")
             allele = occurrence["allele"]
             if allele:
@@ -157,7 +172,8 @@ def distance(spans, a, b, positive, cutoff):
                 known = True
                 gap = max(0, left-end-1, start-right-1)
                 if circle:
-                    gap = min(gap, circle-max(end, right)+min(start, left)-1)
+                    # DBG cleaner uses virtual ends beyond the origin for wrapped CDSs.
+                    gap = max(0, min(gap, circle-max(end, right)+min(start, left)-1))
                 best = gap if best is None else min(best, gap)
         observed += known
     status = "unresolved"

@@ -28,6 +28,15 @@ def receipt_inputs(run, species=None):
         raise ValueError(f"DBG cleaner summary disagrees with {path}")
     inputs = {name: stages["graph"]["files"]["graph/"+name] for name in GRAPH_FILES}
     inputs["analysis"] = {name: stages["analysis"]["files"]["analysis/"+name] for name in FILES}
+    if "projection" in stages:
+        carriage = stages.get("carriage", {})
+        files = carriage.get("files", {})
+        if (not stages["projection"].get("key") or not carriage.get("key")
+                or not stages["projection"].get("map_id") or not files.get("carriage/carriage_callable.tsv")
+                or digest(run/"carriage/summary.json") != files.get("carriage/summary.json")):
+            raise ValueError(f"Incomplete PPanGGOLiN carriage export in {run}. Finish the DBG cleaner all stage.")
+        inputs["regional"] = dict(map_id=stages["projection"]["map_id"],
+                                  mask=files["carriage/carriage_callable.tsv"])
     return inputs
 
 
@@ -36,9 +45,25 @@ def input_hashes(graph):
     expected = receipt_inputs(graph.parent)
     actual = {name: digest(graph/name) for name in GRAPH_FILES}
     actual["analysis"] = {name: digest(graph.parent/"analysis"/name) for name in FILES}
+    if (graph/"locus_regions.tsv").is_file() or (expected and "regional" in expected):
+        folder = graph.parent/"carriage"
+        report = read_json(folder/"summary.json")
+        screen = report.get("carriage_sensitivity", {})
+        mask = digest(folder/"carriage_callable.tsv")
+        if (not report.get("map_id") or screen.get("mask_sha256") != mask
+                or screen.get("carriage_sha256") != actual["carriage.tsv"]):
+            raise ValueError(f"PPanGGOLiN carriage mask or calls disagree with {folder}/summary.json")
+        actual["regional"] = dict(map_id=report["map_id"], mask=mask)
     if expected is not None and expected != actual:
         raise ValueError(f"Graph or SNP inputs disagree with the DBG cleaner receipt in {graph.parent}")
     return actual
+
+
+def revision(inputs, include_snps):
+    """Separate regional checkpoints from historical binary carriage runs."""
+    if "regional" in inputs:
+        return 5 if include_snps else 4
+    return 2 if include_snps else 3
 
 
 def select_run(base, override=None):

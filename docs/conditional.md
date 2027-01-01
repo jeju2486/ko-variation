@@ -1,7 +1,7 @@
 # Calculation and visualisation with DBG cleaner
 
-Option C targets DBG cleaner 0.4.0 (2d05da8) with the default unitig-free
-runner. Panaroo membership, annotations and assemblies supply the graph.
+Option C accepts unitig-free DBG cleaner graphs built with Panaroo or
+projected onto a PPanGGOLiN species map.
 DBG cleaner supplies the inputs. **Tool 1** (`kovar-calculate`) calculates
 associations and **Tool 2** (`kovar-visualise`) draws the results.
 You can skip unitig reconstruction, Cuttlefish and `gfa1_parser`. Install
@@ -90,7 +90,7 @@ records the source and rooted tree hashes. It requires matching sample IDs and k
 Check that midpoint rooting suits the analysis. Supply a reviewed root with
 `TREE` when available. A changed tree requires a fresh calculation.
 
-Without `DBG_RUN`, the runner uses `$ROOT/dbg_cleaner_output/mydataset/`
+Without `--ppanggolin` or `DBG_RUN`, the runner uses `$ROOT/dbg_cleaner_output/mydataset/`
 directly. If this stable run is incomplete or includes unitigs, the runner
 stops. Only when the stable layout is absent does it search older timestamped
 directories for the latest completed unitig-free run. Set `DBG_RUN` to pin
@@ -112,8 +112,45 @@ An input containing a reconstruction manifest follows the existing legacy workfl
 Otherwise `graph.json` selects the conditional workflow. Profile calculations
 use tree nulls by default, including `--mode production`. Reference mode
 and legacy full-allele runs default to dense nulls. Effects always use dense
-fits. Neighbour and tree effects, hierarchy, masked calls, a manual memory
+fits. Neighbour and tree effects, hierarchy, the legacy `--masked-calls` switch, a manual memory
 budget and manual test counts are unavailable here.
+
+### PPanGGOLiN collections
+
+Use a completed DBG cleaner `all` export (contract at `fccef50`).
+The `map` and `project` stages alone lack the analysis required for profiles.
+No PPanGGOLiN installation is needed in the KOVAR environment.
+
+```sh
+THREADS=32 bash examples/run_kovar.sh saureus --ppanggolin
+bash examples/run_kovar.sh saureus --ppanggolin --progress
+THREADS=32 bash examples/run_kovar.sh saureus --ppanggolin --re-run
+bash examples/run_kovar.sh saureus --ppanggolin --view-only
+```
+
+The default input is `$ROOT/dbg_ppanggolin_output/<species>/v1/<dataset>/`.
+For `saureus_benchmark` the map species is `saureus` and the dataset stays
+`saureus_benchmark`. Use `MAP_VERSION` and `COLLECTION` for other releases
+or collections. `DBG_RUN` overrides the input location. Keep these choices
+consistent across commands. Use a rooted tree matching the query collection.
+The default tree profile outputs go under
+`$OUT/ppanggolin/<version>/<collection>/tree/profiles/`. The first command
+starts fresh there. Panaroo results cannot be reused for regional calls.
+
+Keep `graph/`, `analysis/`, `carriage/`, `overview.html` and the hidden
+receipt together. Direct commands detect the regional graph automatically.
+Revision 4 covers profiles and revision 5 includes individual SNPs.
+The map identifier and `carriage/carriage_callable.tsv` digest are part
+of checkpoint identity. The binary calls in `graph/carriage.tsv` only
+count as observed where that mask is one. Unspanned regions cannot
+support absence. A detected multicopy locus can have callable carriage
+while its allele remains unknown. Use the original masked calls when
+refreshing figures or auditing scores.
+
+The default panel preview places landmarks at their CDS centres and
+other mapped loci at shared regional midpoints. Distinct loci can overlap.
+Both tools keep physical gaps based on the original isolate coordinates.
+An explicit DBG cleaner chromosome projection remains supported.
 
 ### Choosing a null backend
 
@@ -167,7 +204,7 @@ together with the results. The identity records their content digests.
   Zero means no assigned detection. Family membership cannot replace it.
 - Each retained SNP pattern in `analysis/patterns.tsv` has its own
   `pattern_masks.tsv` row. These vectors define profile membership. Only
-  revision 2 also tests them individually. `variants.tsv` and `pattern_sources.tsv`
+  revisions 2 and 5 also test them individually. `variants.tsv` and `pattern_sources.tsv`
   preserve the one-based alignment positions, bases and original allele IDs.
 - Each `profile` represents an observed sequence of states across **all**
   retained columns at one locus. Full alleles differing only at excluded
@@ -186,13 +223,14 @@ together with the results. The identity records their content digests.
   interval callability. Option C ignores marker tables and `hits.tsv`.
 
 The two letters in a component follow lexicographic locus ID order. C denotes
-carriage and V denotes a filtered allele profile in revision 3.
+carriage and V denotes a filtered allele profile in revisions 3 and 4.
+Carriage is callable in every sample for the Panaroo workflow.
 
 | Component | Samples |
 |---|---|
-| CC | All samples |
-| VC | First variant's callable samples, including both states of the other locus |
-| CV | Second variant's callable samples, including both states of the other locus |
+| CC | Intersection of both carriage masks |
+| VC | First variant's callable samples intersected with the second carriage mask |
+| CV | Second variant's callable samples intersected with the first carriage mask |
 | VV | Intersection of both profile masks |
 
 Each feature must vary and have minor frequency at least 0.05 on its own
@@ -200,7 +238,7 @@ population above, before intersecting masks. A constant carriage row can have
 informative variants. No carriage significance gate applies. The Bonferroni
 denominator counts **all retained cross-locus label pairs** once across all
 components before pair eligibility. Multiple labels for an identical test
-therefore make the correction conservative. Revision 3 excludes individual
+therefore make the correction conservative. Revisions 3 and 4 exclude individual
 SNP labels from this count. The denominator and corrected cutoff change,
 so filtering old significant results cannot reproduce the new calculation.
 Default family alpha is 0.05.

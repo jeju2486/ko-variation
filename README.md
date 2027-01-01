@@ -42,6 +42,13 @@ For example, after stopping the previous job, use
 `THREADS=32 bash examples/run_kovar.sh mydataset --re-run` with the same
 inputs and settings. Tool 1 now uses worker processes. It keeps all
 committed responses from the threaded calculation.
+
+For a completed DBG cleaner **PPanGGOLiN** collection, run
+`THREADS=32 bash examples/run_kovar.sh saureus --ppanggolin` from the dataset
+root with the appropriate path to the script. Keep `--ppanggolin` when
+resuming or viewing the run. KOVAR excludes unknown regional carriage
+calls and stores results separately from Panaroo. See the
+[input contract](docs/conditional.md#ppanggolin-collections).
 Use `--progress` to [read committed Tool 1 counters](docs/conditional.md#reading-progress)
 during a run. Use `--view-only` to update the figures without running Tool 1.
 Set `DBG_PREVIEW` to supply a separate preview for the same graph or

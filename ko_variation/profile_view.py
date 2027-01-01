@@ -211,6 +211,7 @@ class ProfileMap:
                 f.pop("sites", None)
         cuts = [c["offset"] for c in self.contigs.values() if c["offset"]]
         meta.update(profiles=True, reference=self.reference, contigs=self.contigs,
+                    panel_axis=any(c.get("panel") for c in self.contigs.values()),
                     coordinate_source=self.source, preview_sha256=self.preview_sha, methods=self.methods,
                     length_bp=self.length, coordinate_unit="bp", placed_loci=len(order),
                     inferred_loci=sum(p.inferred for p in self.positions.values()),
@@ -258,13 +259,19 @@ def _colour(level):
 def caption(path, meta, peaks):
     """Keep methods and cohort-specific denominators outside the figure."""
     counts = meta["methods"]
-    if meta["preview_sha256"]:
+    if meta["panel_axis"]:
+        placement = (f'DBG cleaner placed {counts["panel"]:,} landmarks on the PPanGGOLiN panel contig '
+                     f'and {counts["region"]:,} loci at regional midpoints. Loci can share an interval. '
+                     'A midpoint estimates location and does not measure the gap between genes.')
+    elif meta["preview_sha256"]:
         placement = (f'DBG cleaner placed {counts["exact"]:,} loci by exact match, '
                      f'{counts["between"]:,} between two anchors and {counts["near"]:,} at one anchor.')
     else:
         placement = (f'{counts["reference"]:,} loci use observed CDS centres and '
                      f'{counts["midpoint"]:,} use inferred interval midpoints. '
                      'Contigs follow decreasing length.')
+    if meta.get("regional"):
+        placement += " Carriage tests exclude isolates with unknown regional carriage at either tested endpoint."
     threshold = ""
     if meta.get("threshold") is not None and meta.get("bonferroni_tests"):
         threshold = (f' The Bonferroni threshold was {meta["threshold"]:.6g} across '

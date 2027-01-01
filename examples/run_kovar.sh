@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # THREADS sets the number of worker processes. --re-run resumes, otherwise start fresh.
+# --ppanggolin selects a completed DBG cleaner all export, isolated by MAP_VERSION and COLLECTION.
 set -euo pipefail
 export PYTHONPATH="$(cd "$(dirname "$0")/.." && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 if [[ ${1:-} == --benchmark ]]; then
@@ -11,14 +12,16 @@ if [[ ${1:-} == --benchmark-production ]]; then
     exec "${KOVAR_PYTHON:-python}" -m benchmarks.conditional_production "$@"
 fi
 species=
+regional=0
 mode=--fresh
 for arg in "$@"; do
-    if [[ $arg == --re-run && $mode == --fresh ]]; then mode=--resume
+    if [[ $arg == --ppanggolin ]]; then regional=1
+    elif [[ $arg == --re-run && $mode == --fresh ]]; then mode=--resume
     elif [[ $arg == --view-only && $mode == --fresh ]]; then mode=--view-only
     elif [[ $arg == --audit-scores && $mode == --fresh ]]; then mode=--audit-scores
     elif [[ $arg == --progress && $mode == --fresh ]]; then mode=--progress
     elif [[ ! $species && $arg =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then species=$arg
-    else echo "Usage: $0 [dataset] [--re-run | --view-only | --audit-scores | --progress]" >&2; exit 2; fi
+    else echo "Usage: $0 [dataset] [--ppanggolin] [--re-run | --view-only | --audit-scores | --progress]" >&2; exit 2; fi
 done
 species=${species:-saureus}
 root=${ROOT:-$PWD}
@@ -28,6 +31,17 @@ bp=${DISTAL_BP:-10000}
 backend=${NULL_BACKEND:-tree}
 features=${FEATURES:-profiles}
 base_out=$out
+map_species=$species
+if ((regional)); then
+    [[ $species != saureus_benchmark ]] || map_species=saureus
+    version=${MAP_VERSION:-v1}
+    collection=${COLLECTION:-$species}
+    for key in "$version" "$collection"; do
+        [[ $key =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid map version or collection" >&2; exit 2; }
+    done
+    export DBG_RUN=${DBG_RUN:-$root/dbg_ppanggolin_output/$map_species/$version/$collection}
+    out="$out/ppanggolin/$version/$collection"
+fi
 case "$backend" in
     dense) ;;
     tree) out="$out/tree" ;;
@@ -35,7 +49,7 @@ case "$backend" in
 esac
 # Prefer the same reviewed root across backends and feature sets.
 if [[ ! ${TREE:-} && ! ${RAW_TREE:-} ]]; then
-    for base in "$base_out" "$out"; do
+    for base in "$base_out" "$out" "$base_out/$backend"; do
         saved="$base/prepared_inputs/${species}_core.rooted.treefile"
         if [[ -f $saved ]]; then export TREE="$saved"; break; fi
     done
@@ -67,14 +81,16 @@ fi
 mkdir -p "$out"
 exec 9>>"$out/.kovar.lock"
 flock -n 9 || { echo "KOVAR output busy: $out" >&2; exit 1; }
-selection=$("$py" - "$root" "$out" "$species" "$mode" <<'PY'
+selection=$("$py" - "$root" "$out" "$species" "$mode" "$regional" "$map_species" <<'PY'
 import os, sys
 from pathlib import Path
 from ko_variation.profiles import select_run
-root, out, species, mode = sys.argv[1:]
+root, out, species, mode, regional, map_species = sys.argv[1:]
 override = os.getenv("DBG_RUN")
 try:
-    tag, graph = select_run(Path(root)/"dbg_cleaner_output"/species, Path(override) if override else None)
+    tag, graph = select_run(Path(root)/"dbg_cleaner_output"/map_species, Path(override) if override else None)
+    if (graph/"locus_regions.tsv").is_file() != (regional == "1"):
+        sys.exit("PPanGGOLiN inputs require --ppanggolin and a completed DBG cleaner all export.")
     tree = ""
     if mode == "--audit-scores":
         tree = os.getenv("TREE") or Path(out)/"prepared_inputs"/f"{species}_core.midpoint.treefile"

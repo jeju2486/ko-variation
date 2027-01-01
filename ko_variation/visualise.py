@@ -232,6 +232,8 @@ def render(args, n, summary, annotations, features=None):
         meta.update(conditional=True, features=summary["features_digest"])
     if view:
         meta.update(threshold=summary.get("threshold"), bonferroni_tests=summary.get("bonferroni_tests"))
+        if summary.get("regional"):
+            meta["regional"] = summary["regional"]
         view.write(meta)
         atomic_json(args.out/"visualisation.json", meta)
         if not args.refresh:
@@ -320,8 +322,10 @@ def main(argv=None):
         features = args.results/"conditional_features.tsv.gz"
         identity = read_json(args.results/"conditional_identity.json")
         if summary.get("features") == "profiles":
+            from .profiles import revision
             include_snps = summary.get("include_snps", True)
-            if identity.get("revision") != (2 if include_snps else 3):
+            if (identity.get("revision") != revision(identity["dataset"], include_snps)
+                    or summary.get("regional") != identity["dataset"].get("regional")):
                 p.error("Profile summary disagrees with checkpoint revision")
             expected = "profiles-with-snps" if include_snps else "profiles"
             if args.expected_features and args.expected_features != expected:

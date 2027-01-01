@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- DBG cleaner PPanGGOLiN exports (fccef50) use regional carriage masks.
+  Use `--ppanggolin` on every runner invocation for this workflow.
+  Revisions 4 and 5 bind the map ID and mask digest to profile and
+  SNP-inclusive runs respectively. Revisions 2 and 3 retain the original
+  full carriage mask. Panel landmark and region coordinates are for
+  display only. See `docs/conditional.md` for the directory layout.
+
 - The profile viewer separates strict distal fits from significant score
   evidence. Partial and absent gap measurements remain unresolved.
   `--view-only` refreshes the map and `evidence.tsv.gz` from existing
