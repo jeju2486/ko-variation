@@ -15,9 +15,10 @@ mode=--fresh
 for arg in "$@"; do
     if [[ $arg == --re-run && $mode == --fresh ]]; then mode=--resume
     elif [[ $arg == --view-only && $mode == --fresh ]]; then mode=--view-only
+    elif [[ $arg == --audit-scores && $mode == --fresh ]]; then mode=--audit-scores
     elif [[ $arg == --progress && $mode == --fresh ]]; then mode=--progress
     elif [[ ! $species && $arg =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then species=$arg
-    else echo "Usage: $0 [dataset] [--re-run | --view-only | --progress]" >&2; exit 2; fi
+    else echo "Usage: $0 [dataset] [--re-run | --view-only | --audit-scores | --progress]" >&2; exit 2; fi
 done
 species=${species:-saureus}
 root=${ROOT:-$PWD}
@@ -75,7 +76,11 @@ override = os.getenv("DBG_RUN")
 try:
     tag, graph = select_run(Path(root)/"dbg_cleaner_output"/species, Path(override) if override else None)
     tree = ""
-    if mode != "--view-only":
+    if mode == "--audit-scores":
+        tree = os.getenv("TREE") or Path(out)/"prepared_inputs"/f"{species}_core.midpoint.treefile"
+        if not Path(tree).is_file():
+            sys.exit("Set TREE to the original rooted tree used for this calculation.")
+    elif mode != "--view-only":
         from ko_variation.runner_tree import select_tree
         tree = select_tree(Path(root), Path(out), species, graph, os.getenv("TREE"), os.getenv("RAW_TREE"))
     print(tag, graph, tree, sep="\t")
@@ -101,6 +106,11 @@ visualise=("$py" -m ko_variation.visualise --input "$run" --results "$results" -
            --expected-null-backend "$backend" --expected-features "$features")
 if [[ -n ${REFERENCE:-} ]]; then visualise+=(--reference "$REFERENCE"); fi
 if [[ -n ${DBG_PREVIEW:-} ]]; then visualise+=(--reference-preview "$DBG_PREVIEW"); fi
+if [[ $mode == --audit-scores ]]; then
+    [[ $features == profiles && $backend == tree ]] || { echo "Audit requires tree profiles." >&2; exit 2; }
+    exec "$py" -m benchmarks.conditional_replay --input "$run" --results "$results" \
+        --tree "$tree" --responses "${AUDIT_RESPONSES:-3}"
+fi
 if [[ $mode == --view-only ]]; then
     [[ -f $results/conditional_summary.json ]] || { echo "No completed results in $results." >&2; exit 1; }
     exec "${visualise[@]}"

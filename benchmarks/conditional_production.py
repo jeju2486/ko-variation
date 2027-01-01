@@ -20,12 +20,12 @@ MODES = {"reference": ["--mode", "reference"],
 PLANTED = {"AB", "CD", "EF", "GH"}
 
 
-def inputs(run, n, seed, null):
+def inputs(run, n, seed, null, *, flip=.23):
     """Add one retained site per polymorphic locus, including masked carriers."""
     graph, analysis = run/"graph", run/"analysis"
     graph.mkdir(parents=True)
     analysis.mkdir()
-    tree = panel(graph, seed=seed, null=null, n=n, markers=False)
+    tree = panel(graph, seed=seed, null=null, n=n, markers=False, flip=flip)
     data = json.loads((graph/"graph.json").read_text())
 
     def read(name):

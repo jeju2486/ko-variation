@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>KOVAR · Distal associations</title>
+<title>KOVAR · Association evidence</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#111;--sub:#505050;--line:#ccc;--field:#f3f3f3;--active:#111}
@@ -53,8 +53,9 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 .slot:nth-child(-n+2),.slot:nth-child(n+8){display:none}.slot{font-size:11px}}
 @media(pointer:coarse){button,select,input{min-height:44px}}
 </style>
-<header><h1>KOVAR · Distal associations</h1>
-<div class="row"><a class="link" href="paper.svg" download>Paper SVG</a>
+<header><h1>KOVAR · Association evidence</h1>
+<div class="row"><a class="link" href="evidence.tsv.gz" download>Significant labels TSV</a>
+<a class="link" href="paper.svg" download>Strict distal SVG</a>
 <a class="link" id="supplement" href="paper_layers.svg" download hidden>Supplement SVG</a>
 <a class="link" href="paper_caption.txt" download>Caption</a>
 <button id="save">Map PNG</button></div></header>
@@ -64,6 +65,10 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 <div class="track" id="x"></div><div class="track" id="y"></div></div>
 </section>
 <nav aria-label="Map controls">
+<label>Evidence &nbsp;<select id="evidence">
+<option value="fit">Strict distal · fitted β</option>
+<option value="all">All significant · score</option>
+</select></label>
 <label>Layer &nbsp;<select id="layer"><option value="-1">All pairs</option></select></label>
 <select aria-label="Association placement" id="placement"><option value="map">Mapped</option><option value="off">Unplaced</option></select>
 <input type="search" id="search" placeholder="Family, locus or feature" aria-label="Find a family, locus or feature">
@@ -79,7 +84,7 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 </div>
 <div id="unmapped" hidden>
 <h2>At least one locus lacks a unique reference placement</h2>
-<a href="unplaced.tsv.gz" download>Download all unplaced associations</a>
+<a id="downloadOff" href="unplaced.tsv.gz" download>Download unplaced distal fits</a>
 <div id="offList"></div><div class="row"><button id="older">Previous page</button>
 <small id="page"></small><button id="newer">Next page</button></div>
 </div>
@@ -91,7 +96,7 @@ th,td{border-bottom:1px solid var(--line);padding:6px;overflow-wrap:anywhere;tex
 <small id="index" aria-live="polite"></small><button id="next" aria-label="Next association">→</button></div>
 <div class="muted" id="cell"></div>
 <details id="source"><summary>Feature and fit details</summary><div id="provenance"></div></details>
-<div id="legend"><b>Signed coefficient (β)</b>
+<div id="legend"><b id="metric">Signed coefficient (β)</b>
 <div id="bar"></div><div class="ticks muted"><span>≤−4</span><span>−2</span><span>0</span><span>+2</span><span>≥+4</span></div>
 <div class="muted" id="key"></div></div>
 </aside>
@@ -114,8 +119,13 @@ const colour=m.palette, labels={carriage:"Carriage",profile:"Profile",snp:"SNP"}
 const fallback="#505050", ink="#111", active="#111";
 const toRGB=hex=>hex.slice(1).match(/../g).map(x=>parseInt(x,16));
 const palette=colour.map(toRGB);
+const classes={distal:"Strict distal",partial:"Partial · no proximal observed",proximal:"Proximal observed",unknown:"No measured gap"};
+const scoring=()=>$("evidence").value!=="fit";
+const probability=p=>p===0?"p below numeric range":"p "+p.toExponential(2);
+const gapText=g=>g===null?"No measured gap":"Min. observed gap "+fmt(g)+" bp";
+const scoreScale=40;
 function paint(beta){
-  const end=palette[beta<0?0:2], t=Math.min(1,Math.abs(beta)/m.scale);
+  const end=palette[beta<0?0:2], t=Math.min(1,Math.abs(beta)/(scoring()?scoreScale:m.scale));
   return "rgb("+palette[1].map((v,i)=>Math.round(v+t*(end[i]-v))).join(",")+")";
 }
 function element(tag,text,cls){
@@ -148,12 +158,15 @@ function explain(f){
 }
 $("supplement").hidden=!m.include_snps;
 for(const [i,name] of m.layers.entries())$("layer").add(new Option(name,i));
-$("placement").options[1].text="Unplaced ("+fmt(m.unplaced)+")";
+for(const [kind,name] of Object.entries(classes)){
+  const n=Object.values(m.evidence[kind]).reduce((a,b)=>a+b,0);
+  $("evidence").add(new Option(name+" · score ("+fmt(n)+")",kind));
+}
 $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
 put("reference",m.reference+" · "+sourceKey+(projected?
   " · "+fmt(m.methods.exact||0)+" exact · ○ "+fmt(m.methods.between||0)+" between anchors · ▲ "+fmt(m.methods.near||0)+" one-sided":
   " · ○ inferred interval midpoint"));
-put("notes","The map shows the strongest successful distal refit per cell and sign. Opposite signs in one cell use semicircles. Blank space indicates no displayed estimate. "+
+put("notes","Strict distal fits require a measurable gap above the cutoff in every co-positive isolate. Score views show the smallest p-value per cell and sign, using the direction of the score estimate. Partial pairs have some gaps above the cutoff and the remaining gaps are unknown. A single proximal observation takes precedence. Display positions never establish physical separation. Opposite signs in one cell use semicircles. Blank space indicates no displayed estimate. "+
   (cut.length?"Dashed lines separate contigs. ":"")+
   "Several labels can represent one test. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
   "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
@@ -230,10 +243,11 @@ function describe(p){
   }
   const {a,b,beta,gap,n,test,component,measured}=p;
   $("pair").replaceChildren(element("div",short(a)),element("div","×","muted"),element("div",short(b)));
-  put("effect","β "+signed(beta));
+  put("effect",scoring()?probability(p.prob):"β "+signed(beta));
   $("effect").style.color=colour[beta<0?0:2];
-  put("gap","Minimum gap "+fmt(gap)+" bp");
-  put("joint","n = "+fmt(n));
+  put("gap",classes[p.kind]+(gap===null?"":" · "+gapText(gap)));
+  put("joint",fmt(measured)+" / "+fmt(p.positive)+" co-positive isolates measured · n = "+fmt(n)+
+      (scoring()&&p.fit!=null?" · fitted β "+signed(p.fit):""));
   put("index",fmt(p.index+1)+" of "+fmt(items.length));
   const peers=cells.get(p.key);
   put("cell",peers?.length>1?"In this cell · "+(p.local+1)+" of "+fmt(peers.length):"");
@@ -244,6 +258,18 @@ function describe(p){
   locationAt(p.xr,p.yr);
 }
 function build(){
+  const mode=$("evidence").value, score=scoring(), source=score?data.scores:data;
+  const unplaced=score?Object.values(m.evidence).reduce((n,v)=>n+(v.unplaced||0),0):m.unplaced;
+  const countFor=key=>Object.entries(m.evidence).reduce((n,[k,v])=>n+(mode==="all"||mode===k?v[key]||0:0),0);
+  for(const [i,key] of ["mapped","unplaced"].entries()){
+    const n=score?countFor(key):(i?m.unplaced:m.fits);
+    $("placement").options[i].text=(i?"Unplaced":"Mapped")+" ("+fmt(n)+")";
+  }
+  $("downloadOff").href=score?"evidence.tsv.gz":"unplaced.tsv.gz";
+  put("downloadOff",score?"Download all significant labels with map status":"Download unplaced distal fits");
+  put("metric",score?"Signed −log₁₀(p) · score test":"Signed coefficient (β)");
+  const ticks=score?["≤−40","−20","0","+20","≥+40"]:["≤−4","−2","0","+2","≥+4"];
+  $("legend").querySelectorAll(".ticks span").forEach((s,i)=>s.textContent=ticks[i]);
   off=$("placement").value==="off";
   $("mapped").hidden=off;$("unmapped").hidden=!off;$("save").disabled=off;
   $("legend").hidden=off;
@@ -257,20 +283,21 @@ function build(){
   }
   const unique=new Map(),tests=new Set();
   let total=0;
-  for(const [idx,row] of (off?data.off:data.pairs).entries()){
-    const [u,v,beta,gap,n,test,component,k,measured]=row;
+  for(const [idx,row] of (off?source.off:source.pairs).entries()){
+    const [u,v,beta,gap,n,test,component,k,measured,positive=measured,kind="distal",prob,fit]=row;
+    if(score&&mode!=="all"&&mode!==kind)continue;
     if((layer!==-1&&k!==layer)||(q&&!matches.has(u)&&!matches.has(v)))continue;
     const a=features[u],b=features[v];
     const [xf,yf]=(a.rank<b.rank)===(beta<0)?[a,b]:[b,a];
     const x=xf.coordinate,y=yf.coordinate;
     if(!off&&(x<c0||x>=c1||y<r0||y>=r1))continue;
-    total+=off?1:(data.weights?.[idx]??1);
+    total+=off?1:(source.weights?.[idx]??1);
     tests.add(test);
-    const id=JSON.stringify([test,...[a.locus,b.locus].sort()]);
+    const id=JSON.stringify([test,k,...[a.locus,b.locus].sort()]);
     const prior=unique.get(id);
     if(prior){prior.aliases.push([u,v]);continue}
     const i=Math.floor((y-r0)*rows/(r1-r0)),j=Math.floor((x-c0)*cols/(c1-c0));
-    unique.set(id,{a,b,beta,gap,n,test,component,measured,id,x,y,xr:xf.rank,yr:yf.rank,i,j,key:i*cols+j,aliases:[]});
+    unique.set(id,{a,b,beta,gap,n,test,component,measured,positive,kind,prob,fit,id,x,y,xr:xf.rank,yr:yf.rank,i,j,key:i*cols+j,aliases:[]});
   }
   items=Array.from(unique.values()).sort((a,b)=>Math.abs(b.beta)-Math.abs(a.beta));
   cells=new Map();
@@ -282,12 +309,12 @@ function build(){
   });
   selected=unique.get(selected?.id)||items[0];preview=null;
   offset=selected?Math.floor(selected.index/perPage)*perPage:0;
-  const partial=off?data.off.length<m.unplaced:!m.details;
+  const partial=off?source.off.length<unplaced:!!source.weights;
   put("counts",fmt(total)+" labels · "+fmt(tests.size)+(partial?" visible test IDs":" distinct tests"));
-  put("limits",partial?(off?"First "+fmt(data.off.length)+" unplaced labels embedded. Download the full list below.":
-    "Peak-only view. Counts include all labels behind the visible peaks. Search, zoom and details cover the strongest fit per layer, cell and sign. Increase --detail-limit for every pair."):
-    "");
-  put("key",r0===c0&&r1===c1?"Upper triangle +β · Lower triangle −β":"Red +β · Blue −β");
+  const warning=score?"Score evidence · Reference positions are for display only. Partial and unknown gaps do not confirm distance. ":"";
+  put("limits",warning+(partial?(off?"First "+fmt(source.off.length)+" unplaced labels embedded. Download the full list below.":
+    "Peak-only view. Counts include labels behind visible peaks. Search and zoom cover peak labels. Increase --detail-limit for every pair."):""));
+  put("key",r0===c0&&r1===c1?"Upper triangle positive · Lower triangle negative":"Red positive · Blue negative");
   $("families").hidden=partial||!items.length;
   if($("families").open&&!$("families").hidden)families();
   describe(selected);
@@ -297,7 +324,7 @@ function list(){
   const panel=$("offList");panel.replaceChildren();
   for(const p of items.slice(offset,offset+perPage)){
     const button=element("button",short(p.a)+" × "+short(p.b));
-    button.append(element("span","β "+signed(p.beta)+" · "+fmt(p.gap)+" bp · N "+fmt(p.n)));
+    button.append(element("span",(scoring()?probability(p.prob):"β "+signed(p.beta))+" · "+gapText(p.gap)+" · N "+fmt(p.n)));
     button.setAttribute("aria-pressed",String(selected===p));button.onclick=()=>pin(p);
     panel.append(button);
   }
@@ -479,6 +506,13 @@ $("newer").onclick=()=>{offset+=perPage;list()};
 $("prev").onclick=()=>pin(items[(selected.index+items.length-1)%items.length]);
 $("next").onclick=()=>pin(items[(selected.index+1)%items.length]);
 $("layer").onchange=$("placement").onchange=build;
+$("evidence").onchange=()=>{
+  const mode=$("evidence").value,v=m.evidence[mode];
+  const hasMap=mode==="fit"?m.fits:v?v.mapped:Object.values(m.evidence).some(t=>t.mapped);
+  const hasOff=mode==="fit"?m.unplaced:v?v.unplaced:Object.values(m.evidence).some(t=>t.unplaced);
+  $("placement").value=!hasMap&&hasOff?"off":"map";
+  bounds=all;historyStack=[];build();
+};
 let timer;
 $("search").oninput=()=>{clearTimeout(timer);timer=setTimeout(build,180)};
 $("save").onclick=()=>{
@@ -488,11 +522,12 @@ $("save").onclick=()=>{
   c.drawImage(base,0,65);
   c.fillStyle=ink;c.font="bold 26px Arial";c.fillText("KOVAR · "+$("layer").selectedOptions[0].text+" · "+m.reference,20,40,image.width-40);
   c.font="20px Arial";const y=base.height+90;
-  c.fillText("Largest |β| per sign · minimum gap > "+fmt(m.distal_bp)+" bp",20,y);
+  c.fillText(scoring()?$("evidence").selectedOptions[0].text+" · signed −log₁₀(p)":
+    "Strict distal · largest |β| per sign · minimum gap > "+fmt(m.distal_bp)+" bp",20,y,image.width-40);
   const bar=c.createLinearGradient(72,0,272,0);
   colour.forEach((rgb,i)=>bar.addColorStop(i/2,rgb));
   c.fillStyle=bar;c.fillRect(72,y+25,200,14);
-  c.fillStyle=ink;c.fillText("≤−4",20,y+40);c.fillText("≥+4",285,y+40);
+  c.fillStyle=ink;c.fillText(scoring()?"≤−40":"≤−4",12,y+40);c.fillText(scoring()?"≥+40":"≥+4",285,y+40);
   c.fillText($("key").textContent,20,y+78,image.width-40);
   c.fillText(sourceKey+(cut.length?" · Dashed lines separate contigs.":""),20,y+105,image.width-40);
   const link=element("a");link.download="kovar-map.png";link.href=image.toDataURL();link.click();

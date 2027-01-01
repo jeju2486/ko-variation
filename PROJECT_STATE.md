@@ -7,6 +7,13 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
+- The profile viewer separates strict distal fits from significant score
+  evidence. Partial and absent gap measurements remain unresolved.
+  `--view-only` refreshes the map and `evidence.tsv.gz` from existing
+  exports. `--audit-scores` compares sampled bounded tree responses
+  with direct scoring and saved results. These additions leave calculation
+  fingerprints, checkpoint revisions, profiles and thresholds unchanged.
+
 - Conditional Tool 1 uses persistent processes with local caches and one
   numerical thread each. The parent retains placements, performs distal
   refits and commits responses by original ID. Keep checkpoint revisions

@@ -352,6 +352,26 @@ loci, breaking ties by fewer contigs and then sample ID. To force a sample
 even when a projection exists, use KOVAR's `--reference SAMPLE_ID` or
 `REFERENCE=SAMPLE_ID` instead of a preview override.
 
+**Distance evidence.** Run the existing dataset with `--view-only` to refresh a completed view.
+The default and paper figures retain only successful strict distal refits.
+Use the Evidence menu to inspect all significant score labels, or select
+one class. Proximal takes precedence if any observed gap is within the
+cutoff. Strict distal requires a measured gap in every co-positive isolate.
+Partial means all measured gaps exceeded the cutoff but some isolates
+lacked a measured gap. Unknown means no gap was measured. Partial and
+unknown labels remain unresolved in the calculation. A reference position
+can be available for either class.
+
+The score view colours by signed −log10(p), saturated at ±40. The sign
+comes from the score estimate. The side panel shows the score p-value,
+measured and co-positive counts, and fitted beta only when available.
+The TSV download `evidence.tsv.gz` includes every significant label,
+original score and distance fields, placement fraction, one-based display
+coordinates, mapping methods and map status. It excludes failed scores.
+For large score views peaks are kept separately per class, sign, layer
+and bin. Bins, regions, the distal unplaced export and SVGs remain specific
+to successful strict refits.
+
 **Interactive figure.** Open `view/matrix.html` offline. Select all pairs or
 one of three layers, search by family, locus or feature, and drag to zoom.
 Hover to preview a fitted pair on the ring and both neighbourhoods. Click

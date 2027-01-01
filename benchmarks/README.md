@@ -1,5 +1,32 @@
 # Manuscript reproducibility and development
 
+## Conditional score audit and component power
+
+```sh
+bash examples/run_kovar.sh saureus --audit-scores
+python -m benchmarks.conditional_power --samples 613 --panels 10 --flip 0.37
+```
+
+The audit needs the original tree, DBG inputs and completed bounded tree
+profiles. Use `TREE` for an external rooted tree. It replays up to
+`AUDIT_RESPONSES` (default 3) random eligible responses per component,
+plus all responses with exported failures. It compares the production
+path with scalar eligibility and unrestricted scoring in the original
+orientation, and checks reported hits against the exports. It leaves
+checkpoints untouched. A difference in decision or reported probability
+(relative tolerance 1e-6, absolute floor 1e-300) returns a nonzero exit.
+Shared score code is not independently validated. Sample counts include
+targeted failures, so they cannot estimate cohort-wide discovery rates.
+
+The power benchmark uses the nine-locus fixture with independent seeds
+for planted and null panels. `--flip` controls how often two linked binary
+states differ. It compares global Bonferroni with equal division of alpha
+across CC, mixed and VV before distance filtering. Use `--families CC MIXED VV`
+to supply the original pre-screen label counts as three integers.
+This changes only the cutoffs. The simulation does not reproduce a full
+cohort's lineage structure, frequency spectrum or genome-wide null burden.
+Neither diagnostic changes production correction.
+
 ## Full conditional calculation
 
 ```sh

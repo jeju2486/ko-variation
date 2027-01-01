@@ -19,7 +19,7 @@ from .discovery_store import digest, write_gzip, atomic_json
 VIEW_FILES = {"matrix.html", "bins.tsv.gz", "regions.tsv.gz", "visualisation.json"}
 VIEW_FILES.update({name + ".partial" for name in VIEW_FILES})
 PROFILE_FILES = ("paper.svg", "paper_layers.svg", "paper_caption.txt",
-                 "locus_order.tsv.gz", "unplaced.tsv.gz")
+                 "locus_order.tsv.gz", "unplaced.tsv.gz", "evidence.tsv.gz")
 PROFILE_PRODUCTS = VIEW_FILES.union(PROFILE_FILES, (name+".partial" for name in PROFILE_FILES))
 
 
@@ -263,6 +263,8 @@ def refresh_profiles(args, summary, features):
             raise ValueError(f"Refusing to replace an unrecognised view in {out}")
         if info.get("include_snps", True) != summary.get("include_snps", True):
             raise ValueError("Choose a separate view directory when changing the tested feature set")
+        if (out/"evidence.tsv.gz").exists() and info.get("evidence_file") != "evidence.tsv.gz":
+            raise ValueError("Refusing to overwrite an unrelated evidence.tsv.gz")
         for name in ("paper_layers.svg", "paper_caption.txt"):
             if (out/name).exists() and name not in info.get("paper_files", []):
                 raise ValueError(f"Refusing to replace an unrelated file: {out/name}")
@@ -272,7 +274,7 @@ def refresh_profiles(args, summary, features):
         staged = argparse.Namespace(**vars(args))
         staged.out = Path(tmp)
         meta = render(staged, max(1, len(features)), summary, True, features)
-        for name in ("bins.tsv.gz", "regions.tsv.gz", "locus_order.tsv.gz", "unplaced.tsv.gz",
+        for name in ("bins.tsv.gz", "regions.tsv.gz", "locus_order.tsv.gz", "unplaced.tsv.gz", "evidence.tsv.gz",
                      *meta["paper_files"], "matrix.html", "visualisation.json"):
             (Path(tmp)/name).replace(out/name)
     print(f"[visualise] {out/'matrix.html'} and {out/'paper.svg'}")

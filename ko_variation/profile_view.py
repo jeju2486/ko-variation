@@ -1,4 +1,4 @@
-"""Offline Option C view. Work exclusively from graph and saved fitted labels."""
+"""Offline Option C view. Keep saved score evidence separate from distal refits."""
 from collections import Counter
 import csv
 import gzip
@@ -37,6 +37,7 @@ class Pair(NamedTuple):
 class ProfileMap:
     def __init__(self, args, features, dataset, include_snps):
         self.out, self.limit, self.features = args.out, args.detail_limit, features
+        self.results = args.results
         self.include_snps = include_snps
         if not include_snps and any(f["kind"] not in ("carriage", "profile") for f in features):
             raise ValueError("Expected only carriage and allele profiles in this feature table")
@@ -64,12 +65,83 @@ class ProfileMap:
         end = self.positions[self.order[hi-1]].coordinate+1 if hi < len(self.order) else self.length
         return start, end
 
+    def layer(self, u, v):
+        a, b = sorted(KINDS.index(self.features[i]["kind"]) for i in (u, v))
+        return KIND_PAIRS.index((a, b)) if self.include_snps else int(a != 0) + int(b != 0)
+
     def pair(self, item, beta):
         u, v = item["predictor_locus"], item["response_locus"]
-        a, b = sorted(KINDS.index(self.features[i]["kind"]) for i in (u, v))
-        layer = KIND_PAIRS.index((a, b)) if self.include_snps else int(a != 0) + int(b != 0)
         return Pair(u, v, beta, int(item["min_gap_bp"]), item["observations"],
-                    item["test_id"], item["component"], layer, int(item["measured"]))
+                    item["test_id"], item["component"], self.layer(u, v), int(item["measured"]))
+
+    def evidence(self, meta):
+        """Export every significant label, retaining class-specific peaks for large maps."""
+        ids = {(f["locus"], f["kind"], f["feature"]): i for i, f in enumerate(self.features)}
+        rows, cols = meta["rows"], meta["columns"]
+        details, off, peaks, weights = [], [], {}, Counter()
+        totals = {k: Counter() for k in ("distal", "partial", "proximal", "unknown")}
+
+        def location(i):
+            locus = self.features[i]["locus"]
+            p = self.positions.get(locus)
+            if p is None:
+                return None, "ambiguous" if locus in self.ambiguous else "unplaced"
+            return p.coordinate+1, p.method
+
+        path = self.out/"evidence.tsv.gz"
+        with gzip.open(self.results/"conditional.tsv.gz", "rt", encoding="utf8", newline="") as src, \
+                gzip.open(path, "wt", encoding="utf8", newline="") as dest:
+            reader = csv.DictReader(src, delimiter="\t")
+            writer = csv.writer(dest, delimiter="\t", lineterminator="\n")
+            writer.writerow([*reader.fieldnames, "evidence", "placement_fraction", "predictor_display_bp",
+                             "predictor_method", "response_display_bp", "response_method", "map_status"])
+            for row in reader:
+                if row["status"] != "OK":
+                    continue
+                u, v = (ids[row[s+"_locus"], row[s+"_kind"], row[s]] for s in ("predictor", "response"))
+                gap = int(row["minimum_gap_bp"]) if row["minimum_gap_bp"] else None
+                placed, positive = int(row["placed_samples"]), int(row["positive_samples"])
+                kind = row["distance"]
+                if kind == "unresolved":
+                    kind = "partial" if placed else "unknown"
+                if not 0 <= placed <= positive or not positive or (gap is None) != (placed == 0):
+                    raise ValueError("Inconsistent placement counts for "+row["test_id"])
+                p = float(row["p_score"])
+                if not 0 <= p <= 1:
+                    raise ValueError("Invalid score probability")
+                neg = float(row["beta_score"]) < 0
+                strength = math.copysign(-math.log10(p) if p else 324, -1 if neg else 1)
+                fit = float(row["beta"]) if row["effect_status"] == "OK" else None
+                layer = self.layer(u, v)
+                pair = (u, v, strength, gap, int(row["n"]), row["test_id"], row["component"],
+                        layer, placed, positive, kind, p, fit)
+                y, x = sorted((self.coordinates[u], self.coordinates[v]), reverse=neg)
+                if min(y, x) < 0:
+                    status = "unplaced"
+                    if len(off) < self.limit:
+                        off.append(pair)
+                elif rows[0] <= y < rows[1] and cols[0] <= x < cols[1]:
+                    status = "mapped"
+                    i = (y-rows[0])*meta["height"]//(rows[1]-rows[0])
+                    j = (x-cols[0])*meta["width"]//(cols[1]-cols[0])
+                    key = kind, layer, i, j, neg
+                    weights[key] += 1
+                    if key not in peaks or p < peaks[key][11]:
+                        peaks[key] = pair
+                    if details is not None:
+                        if len(details) < self.limit:
+                            details.append(pair)
+                        else:
+                            details = None
+                else:
+                    status = "outside_region"
+                totals[kind][status] += 1
+                writer.writerow([*row.values(), kind, placed/positive, *location(u), *location(v), status])
+        meta.update(evidence=totals, evidence_file=path.name)
+        print("[visualise] Significant labels · " + " · ".join(
+            f"{sum(counts.values()):,} {kind}" for kind, counts in totals.items()))
+        return dict(pairs=details if details is not None else list(peaks.values()), off=off,
+                    weights=None if details is not None else list(weights.values()))
 
     def placed(self, items):
         """Keep unpositioned associations accessible, even if HTML details are limited."""
@@ -127,7 +199,9 @@ class ProfileMap:
                     "method", "anchor_locus", "strand", "reference_centre_0based"], self.order_rows())
         full = self.details is not None
         pairs = self.details if full else list(self.peaks.values())
-        wanted = {i for group in (pairs, self.off_axis) for pair in group for i in pair[:2]}
+        scores = self.evidence(meta)
+        wanted = {i for group in (pairs, self.off_axis, scores["pairs"], scores["off"])
+                  for pair in group for i in pair[:2]}
         # One feature record per referenced ID, even for very long profiles.
         features = {i: dict(self.features[i], rank=self.ranks.get(self.features[i]["locus"], -1),
                             coordinate=self.coordinates[i]) for i in wanted}
@@ -147,7 +221,7 @@ class ProfileMap:
                     paper_files=["paper.svg", "paper_caption.txt"])
         if self.include_snps:
             meta["paper_files"].append("paper_layers.svg")
-        data = dict(meta=meta, order=order, features=features, pairs=pairs,
+        data = dict(meta=meta, order=order, features=features, pairs=pairs, scores=scores,
                     weights=None if full else list(self.counts.values()), off=self.off_axis)
         template = files("ko_variation").joinpath("templates/profile_matrix.html").read_text(encoding="utf8")
         before, after = template.split("/*PROFILE_DATA*/")

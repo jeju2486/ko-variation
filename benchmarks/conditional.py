@@ -11,7 +11,7 @@ import numpy as np
 from ko_variation.calculate import main
 
 
-def panel(root, seed=42, null=False, n=320, *, markers=True, split=False):
+def panel(root, seed=42, null=False, n=320, *, markers=True, split=False, flip=.23):
     rng = np.random.default_rng(seed)
     samples = [f"s{i}" for i in range(n)]
     tree = root/"tree.nwk"
@@ -28,7 +28,7 @@ def panel(root, seed=42, null=False, n=320, *, markers=True, split=False):
         return rng.random(n) < .5
 
     def linked(x):
-        return coin() if null else x ^ (rng.random(n) < .23)
+        return coin() if null else x ^ (rng.random(n) < flip)
 
     a, c, e, h = coin(), coin(), coin(), coin()
     all_samples = np.ones(n, bool)
@@ -69,7 +69,7 @@ def panel(root, seed=42, null=False, n=320, *, markers=True, split=False):
         for i in np.flatnonzero(present):
             allele = next((locus+str(k) for k, bits in enumerate(versions) if bits[i]), None)
             graph["paths"][i]["occurrences"].append(dict(
-                locus=locus, start=20000*j+1, end=20000*j+100,
+                id=f"{i}_{locus}", locus=locus, start=20000*j+1, end=20000*j+100,
                 allele=allele if mask[i] else None))
 
     (root/"graph.json").write_text(json.dumps(graph))
