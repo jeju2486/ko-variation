@@ -147,7 +147,7 @@ function interval(p){
   if(!p)return "Unplaced";
   if(p.method==="near")return "Near "+p.anchor+" · anchor at "+fmt(p.bp)+" bp";
   const range=fmt(p.start)+(p.start>p.end?" ↷ ":"–")+fmt(p.end)+" bp";
-  if(p.method==="region")return "Regional midpoint · boundaries "+range;
+  if(p.method==="region")return "Regional estimate · boundaries "+range;
   if(p.method==="panel")return "Panel landmark ("+p.strand+") · "+range;
   return p.contig+" · "+(p.inferred?"Between anchors ":p.strand?"Exact CDS ("+p.strand+") ":"Reference CDS ")+range;
 }
@@ -167,7 +167,7 @@ for(const [kind,name] of Object.entries(classes)){
 }
 $("bar").style.background="linear-gradient(to right,"+colour.join(",")+")";
 put("reference",m.reference+" · "+sourceKey+(m.panel_axis?
-  " · "+fmt(m.methods.panel||0)+" landmarks · ○ "+fmt(m.methods.region||0)+" regional midpoints":projected?
+  " · "+fmt(m.methods.panel||0)+" landmarks · ○ "+fmt(m.methods.region||0)+" regional estimates":projected?
   " · "+fmt(m.methods.exact||0)+" exact · ○ "+fmt(m.methods.between||0)+" between anchors · ▲ "+fmt(m.methods.near||0)+" one-sided":
   " · ○ inferred interval midpoint"));
 put("notes","Strict distal fits require a measurable gap above the cutoff in every co-positive isolate. Score views show the smallest p-value per cell and sign, using the direction of the score estimate. Partial pairs have some gaps above the cutoff and the remaining gaps are unknown. A single proximal observation takes precedence. Display positions never establish physical separation. Opposite signs in one cell use semicircles. Blank space indicates no displayed estimate. "+
@@ -175,7 +175,7 @@ put("notes","Strict distal fits require a measurable gap above the cutoff in eve
   "Several labels can represent one test. Minimum gap is the shortest uncovered gap between parent CDS spans across co-positive samples and copies (cutoff "+fmt(m.distal_bp)+" bp). "+
   "β is a phylogeny-adjusted log-odds coefficient. Associations alone do not establish biological interaction. "+
   (m.regional?"Carriage tests exclude unknown regional calls. ":"")+
-  (m.panel_axis?"The axes follow one panel contig. Filled markers show landmarks. Open markers show interval midpoints. Loci sharing a midpoint may overlap. Neighbours follow display order. The ring does not imply circularity. ":
+  (m.panel_axis?"The axes follow one panel contig. Filled markers show landmarks. Open markers show estimated positions within intervals. Loci may overlap. Neighbours follow display order. The ring does not imply circularity. ":
   projected?"The axes and ring follow the DBG cleaner chromosome. On the locator ring a filled dot marks an exact match. An open circle marks an estimate between flanks. A triangle uses the anchor position only. Neighbours follow display order. ":
   "The axes and ring follow reference contigs in descending length order. The ring does not imply circularity. On the locator ring an open marker denotes an inferred position. ")+
   "Local coordinates are one-based. ↷ crosses a circular origin. "+

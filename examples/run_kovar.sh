@@ -32,15 +32,19 @@ backend=${NULL_BACKEND:-tree}
 features=${FEATURES:-profiles}
 base_out=$out
 name=panaroo
-map_species=$species
 if ((regional)); then
-    [[ $species != saureus_benchmark ]] || map_species=saureus
     version=${MAP_VERSION:-v1}
     collection=${COLLECTION:-$species}
     for key in "$version" "$collection"; do
         [[ $key =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid map version or collection" >&2; exit 2; }
     done
-    export DBG_RUN=${DBG_RUN:-$root/dbg_ppanggolin_output/$map_species/$version/$collection}
+    input="$root/dbg_ppanggolin_output/$species"
+    if [[ $collection != "$species" ]]; then
+        input="$input/independent-collections/$collection/$version"
+    elif [[ $version != v1 ]]; then
+        input="$input/independent/$version"
+    fi
+    export DBG_RUN="${DBG_RUN:-$input}"
     name=ppanggolin
     if [[ $version != v1 || $collection != "$species" ]]; then
         name+="+$version+$collection"
@@ -81,14 +85,14 @@ fi
 mkdir -p "$out"
 exec 9>>"$out/.kovar.lock"
 flock -n 9 || { echo "KOVAR output busy: $out" >&2; exit 1; }
-selection=$("$py" - "$root" "$out" "$species" "$mode" "$regional" "$map_species" <<'PY'
+selection=$("$py" - "$root" "$out" "$species" "$mode" "$regional" <<'PY'
 import os, sys
 from pathlib import Path
 from ko_variation.profiles import select_run
-root, out, species, mode, regional, map_species = sys.argv[1:]
+root, out, species, mode, regional = sys.argv[1:]
 override = os.getenv("DBG_RUN")
 try:
-    _, graph = select_run(Path(root)/"dbg_cleaner_output"/map_species, Path(override) if override else None)
+    _, graph = select_run(Path(root)/"dbg_cleaner_output"/species, Path(override) if override else None)
     if (graph/"locus_regions.tsv").is_file() != (regional == "1"):
         sys.exit("PPanGGOLiN inputs require --ppanggolin and a completed DBG cleaner all export.")
     tree = ""
@@ -105,6 +109,12 @@ except (OSError, ValueError, KeyError) as error:
 PY
 )
 IFS=$'\t' read -r run tree <<< "$selection"
+# Prefer the managed overview. Also accept the dataset-named server export.
+if ((regional)) && [[ ! ${REFERENCE:-} && ! ${DBG_PREVIEW:-} && ! -f $run/../overview.html ]]; then
+    for preview in "$run/../overview_$species.html" "$run/../overview_${species}_rescaled.html"; do
+        if [[ -f $preview ]]; then DBG_PREVIEW=$preview; break; fi
+    done
+fi
 tee_options=()
 if [[ $mode != --fresh ]]; then
     tee_options=(-a)

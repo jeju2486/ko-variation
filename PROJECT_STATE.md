@@ -7,7 +7,8 @@ before reusing numbers or caches; proposals are distinguished from conclusions.
 
 ## P0 -- release, accepted calculation and immediate next step
 
-- DBG cleaner PPanGGOLiN exports (fccef50) use regional carriage masks.
+- DBG cleaner PPanGGOLiN exports (ed19446) use regional carriage masks
+  and default to `dbg_ppanggolin_output/<dataset>/`.
   Use `--ppanggolin` on every runner invocation for this workflow.
   Revisions 4 and 5 bind the map ID and mask digest to profile and
   SNP-inclusive runs respectively. Revisions 2 and 3 retain the original

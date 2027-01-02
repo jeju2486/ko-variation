@@ -261,8 +261,8 @@ def caption(path, meta, peaks):
     counts = meta["methods"]
     if meta["panel_axis"]:
         placement = (f'DBG cleaner placed {counts["panel"]:,} landmarks on the PPanGGOLiN panel contig '
-                     f'and {counts["region"]:,} loci at regional midpoints. Loci can share an interval. '
-                     'A midpoint estimates location and does not measure the gap between genes.')
+                     f'and {counts["region"]:,} loci at estimated regional positions. Loci can share an interval. '
+                     'Display coordinates do not measure the gap between genes.')
     elif meta["preview_sha256"]:
         placement = (f'DBG cleaner placed {counts["exact"]:,} loci by exact match, '
                      f'{counts["between"]:,} between two anchors and {counts["near"]:,} at one anchor.')

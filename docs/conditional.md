@@ -117,10 +117,14 @@ THREADS=32 bash examples/run_kovar.sh saureus --ppanggolin --re-run
 bash examples/run_kovar.sh saureus --ppanggolin --view-only
 ```
 
-The default input is `$ROOT/dbg_ppanggolin_output/<species>/v1/<dataset>/`.
-For `saureus_benchmark` the map species is `saureus` and the dataset stays
-`saureus_benchmark`. Use `MAP_VERSION` and `COLLECTION` for other releases
-or collections. `DBG_RUN` overrides the input location. Keep these choices
+The default input is `$ROOT/dbg_ppanggolin_output/<dataset>/`, including
+a separate `saureus_benchmark/`. Other independent map versions use
+`independent/<version>/` and custom collections use
+`independent-collections/<collection>/<version>/` within that dataset.
+Set `MAP_VERSION` and `COLLECTION` accordingly. For fixed panels or earlier
+layouts set `DBG_RUN` to the exact run directory. The runner looks for
+`overview.html`, then `overview_<dataset>.html`, then
+`overview_<dataset>_rescaled.html`. Use `DBG_PREVIEW` to choose explicitly. Keep these choices
 consistent across commands. Use a rooted tree matching the query collection.
 The default tree profile outputs go under
 `$OUT/ppanggolin/`. The first command
@@ -137,7 +141,7 @@ while its allele remains unknown. Use the original masked calls when
 refreshing figures or auditing scores.
 
 The default panel preview places landmarks at their CDS centres and
-other mapped loci at shared regional midpoints. Distinct loci can overlap.
+other mapped loci at estimated regional positions. Distinct loci can overlap.
 Both tools keep physical gaps based on the original isolate coordinates.
 An explicit DBG cleaner chromosome projection remains supported.
 
